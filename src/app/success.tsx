@@ -30,7 +30,7 @@ export default function SuccessScreen() {
         </View>
 
         <View style={{ flex: 1 }} />
-        <PrimaryButton label="Start exploring →" onPress={() => router.replace('/')} />
+        <PrimaryButton label="Start exploring →" onPress={() => router.replace('/map')} />
       </View>
     </SafeAreaView>
   );
