@@ -1,10 +1,10 @@
-import { useRouter } from 'expo-router';
-import { useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, SafeAreaView } from 'react-native';
-
 import { AppTextInput } from '@/components/AppTextInput';
 import { PrimaryButton } from '@/components/PrimaryButton';
 import { useTheme } from '@/theme/ThemeProvider';
+import { useRouter } from 'expo-router';
+import { useState } from 'react';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaView } from "react-native-safe-area-context";
 
 export default function SignUpScreen() {
   const theme = useTheme();

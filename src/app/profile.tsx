@@ -1,7 +1,7 @@
 import { useRouter } from 'expo-router';
 import { signOut } from 'firebase/auth';
-import { View, Text, StyleSheet, SafeAreaView, Pressable } from 'react-native';
-
+import { View, Text, StyleSheet, Pressable } from 'react-native';
+import { SafeAreaView } from "react-native-safe-area-context";
 import { auth } from '@/services/firebase';
 import { useTheme } from '@/theme/ThemeProvider';
 
