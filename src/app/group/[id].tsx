@@ -1,24 +1,25 @@
-import { sendMessage, subscribeToMessages } from '@/services/chatService';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { doc, getDoc } from 'firebase/firestore';
+import { useEffect, useRef, useState } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  FlatList,
+  TextInput,
+  Pressable,
+  KeyboardAvoidingView,
+  Platform,
+  Alert,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+
+import { subscribeToMessages, sendMessage } from '@/services/chatService';
 import { currentUserId, currentUserName } from '@/services/currentUser';
 import { db } from '@/services/firebase';
 import { leaveGroup } from '@/services/groupService';
 import { useTheme } from '@/theme/ThemeProvider';
 import { ChatMessage, Group } from '@/types/models';
-import { useLocalSearchParams, useRouter } from 'expo-router';
-import { doc, getDoc } from 'firebase/firestore';
-import { useEffect, useRef, useState } from 'react';
-import {
-  Alert,
-  FlatList,
-  KeyboardAvoidingView,
-  Platform,
-  Pressable,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
-import { SafeAreaView } from "react-native-safe-area-context";
 
 function asId(value: string | string[] | undefined): string {
   if (Array.isArray(value)) return value[0] ?? '';

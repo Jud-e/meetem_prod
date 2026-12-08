@@ -4,11 +4,11 @@ import {
   View,
   Text,
   StyleSheet,
-  SafeAreaView,
   ScrollView,
   Pressable,
   ActivityIndicator,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { getEventById } from '@/data/mockEvents';
 import { currentUserId } from '@/services/currentUser';
@@ -21,7 +21,8 @@ function asId(value: string | string[] | undefined): string {
   if (Array.isArray(value)) return value[0] ?? '';
   return value ?? '';
 }
-
+// import { auth } from '@/services/firebase';
+// console.log('AUTH USER:', auth?.currentUser?.uid ?? 'NOT SIGNED IN');
 export default function EventDetailScreen() {
   const { id: rawId } = useLocalSearchParams<{ id: string }>();
   const id = asId(rawId);

@@ -94,3 +94,26 @@ export async function leaveGroup(groupId: string, userId: string, dontRejoin: bo
     });
   });
 }
+
+/** Live-subscribes to every group [userId] has joined, most recently created first. */
+export function subscribeToMyGroups(userId: string, callback: (groups: Group[]) => void): Unsubscribe {
+  if (!db) {
+    callback([]);
+    return () => {};
+  }
+  // Filter only — sort client-side so we don't need a Firestore composite index.
+  const q = query(collection(db, 'groups'), where('memberIds', 'array-contains', userId));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const groups = snapshot.docs
+        .map((d) => ({ id: d.id, ...(d.data() as Omit<Group, 'id'>) }))
+        .sort((a, b) => b.createdAt - a.createdAt);
+      callback(groups);
+    },
+    (error) => {
+      console.warn('subscribeToMyGroups failed', error);
+      callback([]);
+    },
+  );
+}

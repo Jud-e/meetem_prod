@@ -1,6 +1,6 @@
-import { collection, addDoc, onSnapshot, query, orderBy, Unsubscribe } from 'firebase/firestore';
-import { db } from './firebase';
+import { addDoc, collection, limit, onSnapshot, orderBy, query, Unsubscribe } from 'firebase/firestore';
 import { ChatMessage } from '../types/models';
+import { db } from './firebase';
 
 function messagesCol(groupId: string) {
   if (!db) return null;
@@ -11,7 +11,7 @@ export function subscribeToMessages(groupId: string, callback: (messages: ChatMe
   const col = messagesCol(groupId);
   if (!col) {
     callback([]);
-    return () => {};
+    return () => { };
   }
 
   const q = query(col, orderBy('sentAt', 'asc'));
@@ -44,4 +44,25 @@ export async function sendMessage(
     text: trimmed,
     sentAt: Date.now(),
   });
+}
+
+/** Live-subscribes to just the newest message in a group (null if the chat is empty). */
+export function subscribeToLastMessage(groupId: string, callback: (message: ChatMessage | null) => void): Unsubscribe {
+  const col = messagesCol(groupId);
+  if (!col) {
+    callback(null);
+    return () => { };
+  }
+  const q = query(col, orderBy('sentAt', 'desc'), limit(1));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const d = snapshot.docs[0];
+      callback(d ? { id: d.id, ...(d.data() as Omit<ChatMessage, 'id'>) } : null);
+    },
+    (error) => {
+      console.warn('subscribeToLastMessage failed', error);
+      callback(null);
+    },
+  );
 }

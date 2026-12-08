@@ -1,5 +1,6 @@
 import { AppTextInput } from '@/components/AppTextInput';
 import { PrimaryButton } from '@/components/PrimaryButton';
+import { authErrorMessage, setUsername as saveUsername } from '@/services/authService';
 import { useTheme } from '@/theme/ThemeProvider';
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
@@ -10,6 +11,25 @@ export default function UsernamePickScreen() {
   const theme = useTheme();
   const router = useRouter();
   const [username, setUsername] = useState('');
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  async function handleContinue() {
+    const clean = username.trim().replace(/^@/, '');
+    if (clean.length < 3) {
+      setError('Username must be at least 3 characters');
+      return;
+    }
+    setLoading(true);
+    try {
+      await saveUsername(clean);
+      router.push('/success');
+    } catch (e) {
+      setError(authErrorMessage(e));
+    } finally {
+      setLoading(false);
+    }
+  }
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
@@ -28,13 +48,14 @@ export default function UsernamePickScreen() {
           value={username}
           onChangeText={setUsername}
           autoCapitalize="none"
+          error={error}
         />
         <Text style={{ color: theme.textMuted, fontSize: 13 }}>
           This is how other people will find and recognise you on MeetEm.
         </Text>
 
         <View style={{ flex: 1 }} />
-        <PrimaryButton label="Continue →" onPress={() => router.push('/success')} />
+        <PrimaryButton label="Continue →" onPress={handleContinue} loading={loading} />
       </View>
     </SafeAreaView>
   );
