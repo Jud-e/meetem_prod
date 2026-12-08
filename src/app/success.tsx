@@ -1,8 +1,8 @@
-import { useRouter } from 'expo-router';
-import { View, Text, StyleSheet, SafeAreaView } from 'react-native';
-
 import { PrimaryButton } from '@/components/PrimaryButton';
 import { useTheme } from '@/theme/ThemeProvider';
+import { useRouter } from 'expo-router';
+import { StyleSheet, Text, View } from 'react-native';
+import { SafeAreaView } from "react-native-safe-area-context";
 
 export default function SuccessScreen() {
   const theme = useTheme();
