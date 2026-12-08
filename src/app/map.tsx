@@ -1,19 +1,17 @@
 import { useRouter } from "expo-router";
 import { useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
-import MapView, { Marker } from "react-native-maps";
+import { Camera, Map, Marker } from "@maplibre/maplibre-react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { mockEvents } from "../data/mockEvents";
 import { useTheme } from "../theme/ThemeProvider";
 import { EventItem } from "../types/models";
 
-// Metro Vancouver, per the product brief's target market.
-const INITIAL_REGION = {
-  latitude: 49.24,
-  longitude: -123.0,
-  latitudeDelta: 0.35,
-  longitudeDelta: 0.35,
-};
+// Free, keyless vector tiles (OpenStreetMap data); attribution is added by the style.
+const MAP_STYLE = "https://tiles.openfreemap.org/styles/liberty";
+
+// Metro Vancouver, per the product brief's target market. MapLibre uses [lng, lat].
+const INITIAL_VIEW = { center: [-123.0, 49.24] as [number, number], zoom: 9.5 };
 
 export default function MapScreen() {
   const theme = useTheme();
@@ -22,16 +20,20 @@ export default function MapScreen() {
 
   return (
     <View style={{ flex: 1 }}>
-      <MapView style={StyleSheet.absoluteFill} initialRegion={INITIAL_REGION} onPress={() => setSelected(null)}>
+      <Map style={StyleSheet.absoluteFill} mapStyle={MAP_STYLE} onPress={() => setSelected(null)}>
+        <Camera initialViewState={INITIAL_VIEW} />
         {mockEvents.map((event) => (
-          <Marker
-            key={event.id}
-            coordinate={{ latitude: event.lat, longitude: event.lng }}
-            pinColor={event.isUgc ? "orange" : theme.primary}
-            onPress={() => setSelected(event)}
-          />
+          <Marker key={event.id} id={event.id} lngLat={[event.lng, event.lat]} onPress={() => setSelected(event)}>
+            <View
+              style={[
+                styles.pin,
+                { backgroundColor: event.isUgc ? "#F59E0B" : theme.primary },
+                selected?.id === event.id && styles.pinSelected,
+              ]}
+            />
+          </Marker>
         ))}
-      </MapView>
+      </Map>
 
       <SafeAreaView style={styles.topBar} pointerEvents="box-none">
         <Pressable
@@ -70,6 +72,8 @@ export default function MapScreen() {
 }
 
 const styles = StyleSheet.create({
+  pin: { width: 22, height: 22, borderRadius: 11, borderWidth: 3, borderColor: "#fff" },
+  pinSelected: { transform: [{ scale: 1.3 }] },
   topBar: { position: "absolute", top: 0, right: 0, left: 0, alignItems: "flex-end", padding: 16 },
   profileButton: {
     width: 44,
