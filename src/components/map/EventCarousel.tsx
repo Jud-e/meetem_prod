@@ -66,7 +66,7 @@ export function EventCarousel({ events, selectedId, onSelect, onOpen }: Props) {
           <Text style={[styles.title, { color: theme.text }]} numberOfLines={2}>
             {item.name}
           </Text>
-          <Text style={{ color: theme.textMuted, fontSize: 13, marginTop: 4 }}>{formatEventTime(item.time)}</Text>
+          <Text style={{ color: theme.textMuted, fontSize: 13, marginTop: 4 }}>{formatEventTime(item)}</Text>
           <View style={styles.footer}>
             <Text style={{ color: theme.text, fontWeight: '600' }}>{item.interestCount} interested</Text>
             <Text style={{ color: theme.primary, fontWeight: '700' }}>View details →</Text>

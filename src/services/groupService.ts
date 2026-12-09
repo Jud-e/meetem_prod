@@ -12,7 +12,7 @@ import {
   Unsubscribe,
 } from 'firebase/firestore';
 import { db } from './firebase';
-import { Group, GROUP_CAPACITY } from '../types/models';
+import { Group, GROUP_CAPACITY, GROUP_MIN_SIZE, groupLimit } from '../types/models';
 
 /** Live-subscribes to every group for [eventId], fullest-first (dense-fill). */
 export function subscribeToGroupsForEvent(eventId: string, callback: (groups: Group[]) => void): Unsubscribe {
@@ -39,13 +39,20 @@ export function subscribeToGroupsForEvent(eventId: string, callback: (groups: Gr
   );
 }
 
-export async function createGroup(eventId: string, eventName: string, userId: string): Promise<string | null> {
+export async function createGroup(
+  eventId: string,
+  eventName: string,
+  userId: string,
+  maxMembers: number = GROUP_CAPACITY,
+): Promise<string | null> {
   if (!db) return null;
+  const limit = Math.min(GROUP_CAPACITY, Math.max(GROUP_MIN_SIZE, Math.round(maxMembers)));
   const ref = await addDoc(collection(db, 'groups'), {
     eventId,
     eventName,
     memberIds: [userId],
     memberCount: 1,
+    maxMembers: limit,
     excludedUserIds: [],
     createdAt: Date.now(),
   });
@@ -68,7 +75,7 @@ export async function joinGroup(groupId: string, userId: string): Promise<boolea
 
     if (group.memberIds.includes(userId)) return true; // already a member — no-op
     if (group.excludedUserIds.includes(userId)) return false;
-    if (group.memberCount >= GROUP_CAPACITY) return false;
+    if (group.memberCount >= groupLimit(group)) return false;
 
     tx.update(ref, {
       memberIds: arrayUnion(userId),

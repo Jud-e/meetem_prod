@@ -10,28 +10,33 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { getEventById } from '@/data/mockEvents';
+import { categoryMeta } from '@/data/categories';
+import { formatEventTime } from '@/data/eventFilters';
+import { nextStart, scheduleLabel } from '@/data/eventTime';
+import { useEvents, useMyInterests } from '@/hooks/useEvents';
+import { toggleInterest } from '@/services/eventService';
 import { currentUserId } from '@/services/currentUser';
 import { canCreateGroup, INTEREST_THRESHOLD } from '@/services/groupEligibility';
 import { subscribeToGroupsForEvent, joinGroup, createGroup } from '@/services/groupService';
 import { useTheme } from '@/theme/ThemeProvider';
-import { Group, GROUP_CAPACITY } from '@/types/models';
+import { Group, GROUP_CAPACITY, GROUP_MIN_SIZE, groupLimit } from '@/types/models';
 
 function asId(value: string | string[] | undefined): string {
   if (Array.isArray(value)) return value[0] ?? '';
   return value ?? '';
 }
-// import { auth } from '@/services/firebase';
-// console.log('AUTH USER:', auth?.currentUser?.uid ?? 'NOT SIGNED IN');
+
 export default function EventDetailScreen() {
   const { id: rawId } = useLocalSearchParams<{ id: string }>();
   const id = asId(rawId);
   const theme = useTheme();
   const router = useRouter();
-  const event = getEventById(id);
-
-  const [interested, setInterested] = useState(false);
-  const [interestCount, setInterestCount] = useState(event?.interestCount ?? 0);
+  const events = useEvents();
+  const event = events.find((e) => e.id === id);
+  const myInterests = useMyInterests();
+  const interested = myInterests.has(id);
+  const [interestBusy, setInterestBusy] = useState(false);
+  const [groupSize, setGroupSize] = useState(10);
   const [groups, setGroups] = useState<Group[]>([]);
   const [loadingGroups, setLoadingGroups] = useState(true);
   const [pendingGroupId, setPendingGroupId] = useState<string | null>(null);
@@ -60,15 +65,21 @@ export default function EventDetailScreen() {
   }
 
   const uid = currentUserId();
-  const eligible = canCreateGroup({ ...event, interestCount });
-  const allFull = groups.length > 0 && groups.every((g) => g.memberCount >= GROUP_CAPACITY);
+  const interestCount = event.interestCount;
+  const eligible = canCreateGroup(event);
+  const allFull = groups.length > 0 && groups.every((g) => g.memberCount >= groupLimit(g));
   const ev = event;
 
-  function toggleInterest() {
-    setInterested((prev) => {
-      setInterestCount((c) => c + (prev ? -1 : 1));
-      return !prev;
-    });
+  async function handleToggleInterest() {
+    if (interestBusy) return;
+    setInterestBusy(true);
+    try {
+      await toggleInterest(ev.id, uid);
+    } catch (e) {
+      console.warn('toggleInterest failed', e);
+    } finally {
+      setInterestBusy(false);
+    }
   }
 
   async function handleTapGroup(group: Group) {
@@ -84,7 +95,7 @@ export default function EventDetailScreen() {
 
   async function handleCreate() {
     setPendingGroupId('create');
-    const groupId = await createGroup(ev.id, ev.name, uid);
+    const groupId = await createGroup(ev.id, ev.name, uid, groupSize);
     setPendingGroupId(null);
     if (!groupId) return;
     router.push({ pathname: '/group/[id]', params: { id: groupId } });
@@ -103,13 +114,20 @@ export default function EventDetailScreen() {
         ) : null}
         <Text style={[styles.title, { color: theme.text }]}>{event.name}</Text>
         <Text style={{ color: theme.textMuted, marginTop: 6 }}>
-          {new Date(event.time).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}
+          {categoryMeta(event.category).emoji} {categoryMeta(event.category).label}
         </Text>
+        <Text style={{ color: theme.textMuted, marginTop: 4 }}>
+          {event.schedule
+            ? `${scheduleLabel(event.schedule)}\nNext: ${new Date(nextStart(event)).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`
+            : formatEventTime(event)}
+        </Text>
+        {event.venue ? <Text style={{ color: theme.textMuted, marginTop: 4 }}>📍 {event.venue}</Text> : null}
+        {event.description ? <Text style={{ color: theme.text, marginTop: 12 }}>{event.description}</Text> : null}
 
         <View style={styles.interestRow}>
           <Text style={{ color: theme.text, fontSize: 16, fontWeight: '600', flex: 1 }}>{interestCount} interested</Text>
           <Pressable
-            onPress={toggleInterest}
+            onPress={handleToggleInterest}
             style={[styles.interestButton, { borderColor: interested ? theme.primary : theme.border }]}
           >
             <Text style={{ color: interested ? theme.primary : theme.text, fontWeight: '600' }}>
@@ -149,6 +167,28 @@ export default function EventDetailScreen() {
         )}
 
         {eligible && (groups.length === 0 || allFull) ? (
+          <View style={styles.sizeRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={{ color: theme.text, fontWeight: '600' }}>Group size</Text>
+              <Text style={{ color: theme.textMuted, fontSize: 12 }}>Smaller groups feel more personal (2–{GROUP_CAPACITY})</Text>
+            </View>
+            <Pressable
+              onPress={() => setGroupSize((n) => Math.max(GROUP_MIN_SIZE, n - 1))}
+              style={[styles.stepper, { borderColor: theme.border }]}
+            >
+              <Text style={{ color: theme.text, fontSize: 18 }}>−</Text>
+            </Pressable>
+            <Text style={{ color: theme.text, fontWeight: '700', fontSize: 18, width: 32, textAlign: 'center' }}>{groupSize}</Text>
+            <Pressable
+              onPress={() => setGroupSize((n) => Math.min(GROUP_CAPACITY, n + 1))}
+              style={[styles.stepper, { borderColor: theme.border }]}
+            >
+              <Text style={{ color: theme.text, fontSize: 18 }}>+</Text>
+            </Pressable>
+          </View>
+        ) : null}
+
+        {eligible && (groups.length === 0 || allFull) ? (
           <Pressable onPress={handleCreate} style={[styles.createButton, { borderColor: theme.primary }]}>
             {pendingGroupId === 'create' ? (
               <ActivityIndicator color={theme.primary} />
@@ -178,13 +218,14 @@ function GroupTile({
   const theme = useTheme();
   const isMember = group.memberIds.includes(uid);
   const isExcluded = group.excludedUserIds.includes(uid);
-  const isFull = group.memberCount >= GROUP_CAPACITY;
+  const limit = groupLimit(group);
+  const isFull = group.memberCount >= limit;
   const canTap = isMember || (!isFull && !isExcluded);
 
   return (
     <Pressable onPress={canTap ? onPress : undefined} style={[styles.groupTile, { borderColor: theme.border }]}>
       <Text style={{ color: theme.text, flex: 1 }}>
-        {group.memberCount}/{GROUP_CAPACITY} members
+        {group.memberCount}/{limit} members
       </Text>
       {pending ? (
         <ActivityIndicator color={theme.primary} size="small" />
@@ -223,5 +264,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 4,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
+  sizeRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 16 },
+  stepper: { width: 36, height: 36, borderRadius: 18, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
   createButton: { marginTop: 16, height: 48, borderWidth: 1.5, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
 });

@@ -1,12 +1,35 @@
 import { PrimaryButton } from '@/components/PrimaryButton';
 import { useTheme } from '@/theme/ThemeProvider';
 import { useRouter } from 'expo-router';
+import { useEffect, useState } from 'react';
+import { auth } from '@/services/firebase';
 import { StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from "react-native-safe-area-context";
 
 export default function WelcomeScreen() {
   const theme = useTheme();
   const router = useRouter();
+  const [checking, setChecking] = useState(true);
+
+  // If a saved session exists, skip onboarding and go straight to the map.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        await auth?.authStateReady();
+      } catch (e) {
+        console.warn('authStateReady failed', e);
+      }
+      if (cancelled) return;
+      if (auth?.currentUser) router.replace('/map');
+      else setChecking(false);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [router]);
+
+  if (checking) return <View style={{ flex: 1, backgroundColor: theme.background }} />;
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
