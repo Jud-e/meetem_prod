@@ -1,5 +1,6 @@
 import { AppTextInput } from '@/components/AppTextInput';
 import { PrimaryButton } from '@/components/PrimaryButton';
+import { authErrorMessage, logIn } from '@/services/authService';
 import { useTheme } from '@/theme/ThemeProvider';
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
@@ -12,6 +13,7 @@ export default function LoginScreen() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [loading, setLoading] = useState(false);
 
   function validate(): boolean {
     const next: Record<string, string> = {};
@@ -21,9 +23,17 @@ export default function LoginScreen() {
     return Object.keys(next).length === 0;
   }
 
-  function handleLogin() {
-    // TODO: real Firebase signInWithEmailAndPassword — next step
-    if (validate()) router.push('/success');
+  async function handleLogin() {
+    if (!validate()) return;
+    setLoading(true);
+    try {
+      await logIn(email, password);
+      router.replace('/success');
+    } catch (e) {
+      setErrors({ password: authErrorMessage(e) });
+    } finally {
+      setLoading(false);
+    }
   }
 
   return (
@@ -53,7 +63,7 @@ export default function LoginScreen() {
         />
 
         <View style={{ height: 4 }} />
-        <PrimaryButton label="Log in →" onPress={handleLogin} />
+        <PrimaryButton label="Log in →" onPress={handleLogin} loading={loading} />
       </ScrollView>
     </SafeAreaView>
   );

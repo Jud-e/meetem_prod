@@ -17,7 +17,11 @@
         "backgroundImage": "./assets/images/android-icon-background.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "permissions": [
+        "android.permission.RECORD_AUDIO"
+      ],
+      "package": "com.anonymous.meetem"
     },
     "web": {
       "output": "static",
@@ -34,6 +38,12 @@
         }
       ],
       "expo-image",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "MeetEm needs access to your photos so you can add a cover picture to your event."
+        }
+      ],
       "@maplibre/maplibre-react-native"
     ],
     "experiments": {

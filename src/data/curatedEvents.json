@@ -1,0 +1,23 @@
+[
+  { "id": "e1", "name": "Sunset Beach Volleyball", "category": "sports", "lat": 49.2827, "lng": -123.144, "interestCount": 14, "isUgc": false, "offsetHours": 3 },
+  { "id": "e2", "name": "Gastown Night Market", "category": "food", "lat": 49.2837, "lng": -123.1064, "interestCount": 42, "isUgc": false, "offsetHours": 5 },
+  { "id": "e3", "name": "Trivia Night @ The Cambie", "category": "games", "lat": 49.2807, "lng": -123.118, "interestCount": 8, "isUgc": false, "offsetHours": 25 },
+  { "id": "e4", "name": "New West Pier Meetup", "category": "outdoors", "lat": 49.2057, "lng": -122.911, "interestCount": 2, "isUgc": true, "offsetHours": 6 },
+  { "id": "e5", "name": "Surrey Tech Mixer", "category": "tech", "lat": 49.1913, "lng": -122.849, "interestCount": 27, "isUgc": false, "offsetHours": 48 },
+  { "id": "e6", "name": "Douglas College Board Games", "category": "games", "lat": 49.2038, "lng": -122.9114, "interestCount": 5, "isUgc": true, "offsetHours": 28 },
+  {
+    "id": "e7", "name": "Drop-in Chess", "category": "learning", "lat": 49.2797, "lng": -123.1157, "interestCount": 9, "isUgc": false,
+    "offsetHours": 0, "schedule": { "weekday": 3, "hour": 18, "minute": 0 },
+    "venue": "Central Library, Vancouver", "description": "Sample listing. Verify the real schedule before launch."
+  },
+  {
+    "id": "e8", "name": "Conversation Circle", "category": "learning", "lat": 49.1896, "lng": -122.8479, "interestCount": 6, "isUgc": false,
+    "offsetHours": 0, "schedule": { "weekday": 6, "hour": 11, "minute": 0 },
+    "venue": "Surrey City Centre Library", "description": "Sample listing. Verify the real schedule before launch."
+  },
+  {
+    "id": "e9", "name": "Walk & Talk", "category": "outdoors", "lat": 49.241, "lng": -122.965, "interestCount": 11, "isUgc": false,
+    "offsetHours": 0, "schedule": { "weekday": 0, "hour": 9, "minute": 30 },
+    "venue": "Deer Lake Park, Burnaby", "description": "Sample listing. Verify the real schedule before launch."
+  }
+]

@@ -1,4 +1,5 @@
 import { PrimaryButton } from '@/components/PrimaryButton';
+import { auth } from '@/services/firebase';
 import { useTheme } from '@/theme/ThemeProvider';
 import { useRouter } from 'expo-router';
 import { StyleSheet, Text, View } from 'react-native';
@@ -7,8 +8,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 export default function SuccessScreen() {
   const theme = useTheme();
   const router = useRouter();
-  // TODO: pull the real display name once Firebase Auth is wired in — placeholder for now
-  const firstName = 'there';
+  const firstName = auth?.currentUser?.displayName || 'there';
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
