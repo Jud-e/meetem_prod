@@ -1,5 +1,7 @@
 import { useEffect, useRef } from 'react';
-import { FlatList, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { FlatList, Image, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { eventImage } from '@/data/categoryImages';
+import { categoryMeta, COMMUNITY_COLOR, FEATURED_COLOR } from '@/data/categories';
 import { formatEventTime, isSoon } from '@/data/eventFilters';
 import { useTheme } from '@/theme/ThemeProvider';
 import { EventItem } from '@/types/models';
@@ -60,17 +62,23 @@ export function EventCarousel({ events, selectedId, onSelect, onOpen }: Props) {
           ]}
         >
           <View style={styles.tags}>
-            {item.isUgc ? <Tag text="Community" color="#F59E0B" /> : <Tag text="Featured" color={theme.primary} />}
-            {isSoon(item) ? <Tag text="Starting soon" color="#16A34A" /> : null}
+            {item.isUgc ? <Tag text="Community" color={COMMUNITY_COLOR} /> : <Tag text="Featured" color={FEATURED_COLOR} />}
+            <Tag text={categoryMeta(item.category).label} color={categoryMeta(item.category).color} />
+            {isSoon(item) ? <Tag text="Soon" color="#16A34A" /> : null}
           </View>
-          <Text style={[styles.title, { color: theme.text }]} numberOfLines={2}>
+          <Text style={[styles.title, { color: theme.text }]} numberOfLines={1}>
             {item.name}
           </Text>
-          <Text style={{ color: theme.textMuted, fontSize: 13, marginTop: 4 }}>{formatEventTime(item)}</Text>
-          <View style={styles.footer}>
-            <Text style={{ color: theme.text, fontWeight: '600' }}>{item.interestCount} interested</Text>
-            <Text style={{ color: theme.primary, fontWeight: '700' }}>View details →</Text>
+          <View style={styles.imageWrap}>
+            <Image source={eventImage(item)} style={styles.image} resizeMode="cover" />
+            <View style={[styles.pill, { left: 10 }]}>
+              <Text style={styles.pillText}>{formatEventTime(item)}</Text>
+            </View>
+            <View style={[styles.pill, { right: 10 }]}>
+              <Text style={styles.pillText}>👥 {item.interestCount}</Text>
+            </View>
           </View>
+          <Text style={{ color: theme.primary, fontWeight: '700', marginTop: 10, textAlign: 'right' }}>View details →</Text>
         </Pressable>
       )}
     />
@@ -100,6 +108,9 @@ const styles = StyleSheet.create({
   tags: { flexDirection: 'row', gap: 6, marginBottom: 8 },
   tag: { paddingHorizontal: 10, paddingVertical: 3, borderRadius: 12, borderWidth: 1 },
   title: { fontSize: 18, fontWeight: '700' },
-  footer: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 14 },
+  imageWrap: { marginTop: 10, borderRadius: 14, overflow: 'hidden' },
+  image: { width: '100%', height: 120 },
+  pill: { position: 'absolute', bottom: 8, backgroundColor: 'rgba(0,0,0,0.55)', borderRadius: 12, paddingHorizontal: 10, paddingVertical: 4 },
+  pillText: { color: '#FFFFFF', fontSize: 12, fontWeight: '600' },
   empty: { borderRadius: 20, padding: 20, alignItems: 'center', elevation: 6 },
 });

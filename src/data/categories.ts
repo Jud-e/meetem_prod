@@ -1,9 +1,14 @@
 import { EventCategory } from '@/types/models';
 
+// Map pin colours. Idle pins are one of these two; a selected pin switches to its category colour
+// with a ring in one of these two.
+export const FEATURED_COLOR = '#1D4ED8'; // blue
+export const COMMUNITY_COLOR = '#F59E0B'; // orange
+
 export type CategoryMeta = { key: EventCategory; label: string; emoji: string; color: string };
 
 export const CATEGORIES: CategoryMeta[] = [
-  { key: 'sports', label: 'Sports', emoji: '🏐', color: '#2563EB' },
+  { key: 'sports', label: 'Sports', emoji: '🏐', color: '#DC2626' },
   { key: 'food', label: 'Food & Drink', emoji: '🍜', color: '#EA580C' },
   { key: 'music', label: 'Music', emoji: '🎵', color: '#9333EA' },
   { key: 'arts', label: 'Arts', emoji: '🎨', color: '#DB2777' },

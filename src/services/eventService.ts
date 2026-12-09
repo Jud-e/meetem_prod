@@ -93,6 +93,7 @@ export type NewEventInput = {
   lng: number;
   schedule?: EventSchedule;
   venue?: string;
+  imageData?: string; // data:image/jpeg;base64,...
 };
 
 /** Creates a community event and marks the creator as its first interested person. */
@@ -111,6 +112,7 @@ export async function createEvent(input: NewEventInput, userId: string): Promise
   };
   if (input.schedule) data.schedule = input.schedule;
   if (input.venue?.trim()) data.venue = input.venue.trim();
+  if (input.imageData) data.imageData = input.imageData;
   const ref = await addDoc(collection(db, 'events'), data);
   await toggleInterest(ref.id, userId);
   return ref.id;

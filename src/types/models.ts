@@ -16,6 +16,7 @@ export type EventItem = {
   venue?: string;
   description?: string;
   createdBy?: string; // uid, set on community events
+  imageData?: string; // creator's cover photo as a compressed JPEG data URI; absent = category default
 };
 
 export type Group = {

@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import {
   View,
   Text,
+  Image,
   StyleSheet,
   ScrollView,
   Pressable,
@@ -10,6 +11,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { eventImage } from '@/data/categoryImages';
 import { categoryMeta } from '@/data/categories';
 import { formatEventTime } from '@/data/eventFilters';
 import { nextStart, scheduleLabel } from '@/data/eventTime';
@@ -107,6 +109,7 @@ export default function EventDetailScreen() {
         <Pressable onPress={() => router.back()} style={{ marginBottom: 16 }}>
           <Text style={{ color: theme.primary, fontSize: 16 }}>‹ Back</Text>
         </Pressable>
+        <Image source={eventImage(event)} style={styles.hero} resizeMode="cover" />
         {event.isUgc ? (
           <View style={[styles.badge, { backgroundColor: theme.primary + '1F' }]}>
             <Text style={{ color: theme.primary, fontSize: 11, fontWeight: '700' }}>COMMUNITY EVENT</Text>
@@ -244,6 +247,7 @@ function GroupTile({
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
+  hero: { width: '100%', height: 190, borderRadius: 16, marginBottom: 16 },
   badge: { alignSelf: 'flex-start', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 20, marginBottom: 10 },
   title: { fontSize: 26, fontWeight: '700' },
   interestRow: { flexDirection: 'row', alignItems: 'center', marginTop: 24 },

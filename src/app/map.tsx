@@ -9,7 +9,7 @@ import { CategoryChips } from '@/components/map/CategoryChips';
 import { FilterChips } from '@/components/map/FilterChips';
 import { GlassSurface } from '@/components/map/GlassSurface';
 import { SearchBar, SearchResults } from '@/components/map/SearchBar';
-import { CATEGORY_COLOR_EXPRESSION, categoryMeta } from '@/data/categories';
+import { CATEGORY_COLOR_EXPRESSION, categoryMeta, COMMUNITY_COLOR, FEATURED_COLOR } from '@/data/categories';
 import { EventFilter, FILTERS, matchesCategory, matchesFilter } from '@/data/eventFilters';
 import { useEvents } from '@/hooks/useEvents';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -22,7 +22,7 @@ const MAP_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
 const INITIAL_VIEW = { center: [-123.0, 49.24] as [number, number], zoom: 9.5 };
 
 // Room reserved at the bottom of the map for the card carousel + nav, so a selected pin isn't hidden.
-const CAMERA_BOTTOM_PADDING = 260;
+const CAMERA_BOTTOM_PADDING = 400;
 
 export default function MapScreen() {
   const theme = useTheme();
@@ -67,6 +67,9 @@ export default function MapScreen() {
     }),
     [visible],
   );
+
+  const isSelected = ['==', ['get', 'id'], selectedId ?? ''] as const;
+  const kindColor = ['case', ['get', 'isUgc'], COMMUNITY_COLOR, FEATURED_COLOR] as const;
 
   function select(event: EventItem) {
     setSelectedId(event.id);
@@ -124,11 +127,12 @@ export default function MapScreen() {
             id="event-pins"
             type="circle"
             paint={{
-              'circle-radius': ['case', ['==', ['get', 'id'], selectedId ?? ''], 15, 11],
-              'circle-color': CATEGORY_COLOR_EXPRESSION as unknown as string,
-              // Community-created events get an orange ring.
-              'circle-stroke-color': ['case', ['get', 'isUgc'], '#F59E0B', '#FFFFFF'],
-              'circle-stroke-width': 3,
+              // Idle: blue (featured) or orange (community). Selected: the category colour,
+              // ringed in blue or orange, and a little bigger.
+              'circle-radius': ['case', isSelected, 15, 11] as never,
+              'circle-color': ['case', isSelected, CATEGORY_COLOR_EXPRESSION, kindColor] as never,
+              'circle-stroke-color': ['case', isSelected, kindColor, '#FFFFFF'] as never,
+              'circle-stroke-width': ['case', isSelected, 5, 3] as never,
             }}
           />
         </GeoJSONSource>
