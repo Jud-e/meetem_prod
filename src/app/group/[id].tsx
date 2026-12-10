@@ -2,19 +2,19 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { doc, getDoc } from 'firebase/firestore';
 import { useEffect, useRef, useState } from 'react';
 import {
-  View,
-  Text,
-  StyleSheet,
+  Alert,
   FlatList,
-  TextInput,
-  Pressable,
   KeyboardAvoidingView,
   Platform,
-  Alert,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { subscribeToMessages, sendMessage } from '@/services/chatService';
+import { sendMessage, subscribeToMessages } from '@/services/chatService';
 import { currentUserId, currentUserName } from '@/services/currentUser';
 import { db } from '@/services/firebase';
 import { leaveGroup } from '@/services/groupService';
