@@ -1,0 +1,249 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+
+    function validSchedule(sch) {
+      return sch is map
+        && sch.keys().hasOnly(['weekday', 'hour', 'minute'])
+        && sch.weekday is int && sch.weekday >= 0 && sch.weekday <= 6
+        && sch.hour is int && sch.hour >= 0 && sch.hour <= 23
+        && sch.minute is int && sch.minute >= 0 && sch.minute <= 59;
+    }
+
+    // ---------- Events ----------
+    // Sourced events are written by the seed script / backend (admin credentials bypass these rules).
+    // Signed-in users can only create community events, and only as themselves.
+    match /events/{eventId} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['name', 'category', 'time', 'lat', 'lng', 'interestCount',
+             'isUgc', 'createdBy', 'createdAt', 'schedule', 'venue', 'publicPlace', 'imageData'])
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.isUgc == true
+        && request.resource.data.time is string
+        && request.resource.data.time.size() <= 40
+        && request.resource.data.time.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}T.*')
+        && request.resource.data.createdAt is number
+        && (!('schedule' in request.resource.data) || validSchedule(request.resource.data.schedule))
+        && request.resource.data.interestCount == 0
+        && request.resource.data.name is string
+        && request.resource.data.name.size() >= 3
+        && request.resource.data.name.size() <= 80
+        && request.resource.data.category in ['sports', 'food', 'music', 'arts', 'learning', 'games', 'outdoors', 'tech']
+        && request.resource.data.lat is number
+        && request.resource.data.lat >= -90 && request.resource.data.lat <= 90
+        && request.resource.data.lng is number
+        && request.resource.data.lng >= -180 && request.resource.data.lng <= 180
+        // Community events must name a public meeting place.
+        && request.resource.data.venue is string
+        && request.resource.data.venue.size() >= 3
+        && request.resource.data.venue.size() <= 100
+        && request.resource.data.publicPlace == true
+        // Optional cover photo, stored as a compressed data URI (kept small: Firestore docs cap at 1 MB).
+        && (!('imageData' in request.resource.data)
+            || (request.resource.data.imageData is string && request.resource.data.imageData.size() < 300000
+                && request.resource.data.imageData.matches('^data:image/jpeg;base64,[A-Za-z0-9+/=]+$')));
+      allow update: if false;
+      allow delete: if signedIn() && resource.data.isUgc == true && resource.data.createdBy == request.auth.uid;
+    }
+
+    // ---------- Interest ----------
+    // One doc per (event, user). Users can only see and change their own.
+    match /interests/{interestId} {
+      // Single-doc reads are decided by the doc id alone (eventId_uid), so "exists" vs "not yours" can't be
+      // told apart and nobody can probe whether another person is interested in an event.
+      allow get: if signedIn() && interestId.matches('.*_' + request.auth.uid);
+      allow list: if signedIn() && resource.data.userId == request.auth.uid;
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['eventId', 'userId'])
+        && request.resource.data.eventId is string && request.resource.data.eventId.size() <= 60
+        && request.resource.data.userId == request.auth.uid
+        && interestId == request.resource.data.eventId + '_' + request.auth.uid;
+      allow delete: if signedIn() && resource.data.userId == request.auth.uid;
+      allow update: if false;
+    }
+
+    // Running interest tally per event. Each write must move the count by exactly one.
+    match /eventStats/{eventId} {
+      function myInterest() {
+        return /databases/$(database)/documents/interests/$(eventId + '_' + request.auth.uid);
+      }
+      allow read: if signedIn();
+      // +1 only in the same commit that creates MY interest doc.
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['interestCount'])
+        && request.resource.data.interestCount == 1
+        && existsAfter(myInterest()) && !exists(myInterest());
+      allow update: if signedIn()
+        && request.resource.data.keys().hasOnly(['interestCount'])
+        && request.resource.data.interestCount is int
+        && request.resource.data.interestCount >= 0
+        && (
+          // +1 together with creating my interest doc
+          (request.resource.data.interestCount == resource.data.interestCount + 1
+            && existsAfter(myInterest()) && !exists(myInterest()))
+          ||
+          // -1 together with deleting my interest doc
+          ((request.resource.data.interestCount == resource.data.interestCount - 1
+              || (resource.data.interestCount == 0 && request.resource.data.interestCount == 0))
+            && exists(myInterest()) && !existsAfter(myInterest()))
+        );
+      allow delete: if false;
+    }
+
+    // ---------- Groups ----------
+    match /groups/{groupId} {
+      allow read: if signedIn();
+
+      // New group: creator is the only member, and picks a size between 2 and 20.
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['eventId', 'eventName', 'memberIds', 'memberCount',
+             'maxMembers', 'excludedUserIds', 'createdAt'])
+        && request.resource.data.eventId is string && request.resource.data.eventId.size() <= 60
+        && request.resource.data.eventName is string && request.resource.data.eventName.size() <= 120
+        && request.resource.data.createdAt is number
+        && request.resource.data.memberIds == [request.auth.uid]
+        && request.resource.data.memberCount == 1
+        && request.resource.data.excludedUserIds == []
+        && request.resource.data.maxMembers is int
+        && request.resource.data.maxMembers >= 2
+        && request.resource.data.maxMembers <= 20;
+
+      // Updates: join, leave, or removal of a member who has been reported by 3+ different members.
+      allow update: if signedIn()
+        && request.resource.data.memberIds is list
+        && request.resource.data.excludedUserIds is list
+        // no duplicate ids: a repeated uid could stand in for a member who was dropped
+        && request.resource.data.memberIds.toSet().size() == request.resource.data.memberIds.size()
+        && request.resource.data.excludedUserIds.toSet().size() == request.resource.data.excludedUserIds.size()
+        && request.resource.data.memberCount == request.resource.data.memberIds.size()
+        && request.resource.data.memberCount <= resource.data.get('maxMembers', 20)
+        && (joinOrLeaveSelf() || removeReportedMember(groupId));
+
+      // Join or leave: only membership fields change, and only for yourself.
+      function joinOrLeaveSelf() {
+        return request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['memberIds', 'memberCount', 'excludedUserIds'])
+          && (
+            // join
+            (!(request.auth.uid in resource.data.memberIds)
+              && !(request.auth.uid in resource.data.excludedUserIds)
+              && request.resource.data.memberIds.hasAll(resource.data.memberIds)
+              && request.resource.data.memberIds.size() == resource.data.memberIds.size() + 1
+              && request.auth.uid in request.resource.data.memberIds
+              // joining must not touch the ban list
+              && request.resource.data.excludedUserIds == resource.data.excludedUserIds)
+            ||
+            // leave (optionally adding yourself to excludedUserIds)
+            (request.auth.uid in resource.data.memberIds
+              && !(request.auth.uid in request.resource.data.memberIds)
+              && request.resource.data.memberIds.size() == resource.data.memberIds.size() - 1
+              // nobody else may be dropped or swapped in
+              && resource.data.memberIds.hasAll(request.resource.data.memberIds)
+              // ban list: unchanged, or just me added
+              && (request.resource.data.excludedUserIds == resource.data.excludedUserIds
+                  || (request.resource.data.excludedUserIds.size() == resource.data.excludedUserIds.size() + 1
+                      && request.resource.data.excludedUserIds.hasAll(resource.data.excludedUserIds)
+                      && request.auth.uid in request.resource.data.excludedUserIds)))
+          );
+      }
+
+      // Any member can carry out a removal, but only once 3+ different members have reported the person.
+      function removeReportedMember(gid) {
+        return request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['memberIds', 'memberCount', 'excludedUserIds', 'lastRemovedUserId'])
+          && request.auth.uid in resource.data.memberIds
+          && request.resource.data.lastRemovedUserId in resource.data.memberIds
+          && !(request.resource.data.lastRemovedUserId in request.resource.data.memberIds)
+          && request.resource.data.memberIds.size() == resource.data.memberIds.size() - 1
+          && resource.data.memberIds.hasAll(request.resource.data.memberIds)
+          && request.resource.data.lastRemovedUserId in request.resource.data.excludedUserIds
+          && request.resource.data.excludedUserIds.hasAll(resource.data.excludedUserIds)
+          && request.resource.data.excludedUserIds.size() <= resource.data.excludedUserIds.size() + 1
+          && get(/databases/$(database)/documents/groupReports/$(gid + '_' + request.resource.data.lastRemovedUserId))
+               .data.reporterIds.size() >= 3;
+      }
+
+      match /messages/{messageId} {
+        function isMember() {
+          return request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.memberIds;
+        }
+        allow read: if signedIn() && isMember();
+        allow create: if signedIn() && isMember()
+          && request.resource.data.keys().hasOnly(['senderId', 'senderName', 'text', 'sentAt'])
+          && request.resource.data.senderId == request.auth.uid
+          // timestamp must be close to the server's clock (stops fake ordering)
+          && request.resource.data.sentAt is number
+          && request.resource.data.sentAt > request.time.toMillis() - 600000
+          && request.resource.data.sentAt < request.time.toMillis() + 600000
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0
+          && request.resource.data.text.size() <= 2000
+          && request.resource.data.senderName is string
+          && request.resource.data.senderName.size() <= 40;
+        allow update, delete: if false;
+      }
+    }
+
+    // ---------- Safety ----------
+    // People a user has blocked: private to that user.
+    match /users/{userId}/blocks/{blockedId} {
+      allow read, delete: if signedIn() && request.auth.uid == userId;
+      allow create, update: if signedIn() && request.auth.uid == userId
+        && request.resource.data.keys().hasOnly(['name', 'blockedAt'])
+        && request.resource.data.name is string && request.resource.data.name.size() <= 40
+        && request.resource.data.blockedAt is number;
+    }
+
+    // Full reports: write-only for members. Reviewed by admins in the Firebase console.
+    match /reports/{reportId} {
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['groupId', 'reporterId', 'reportedUserId', 'reportedName',
+             'reason', 'messageId', 'messageText', 'createdAt'])
+        && request.resource.data.groupId is string
+        && request.resource.data.reportedName is string && request.resource.data.reportedName.size() <= 40
+        && (request.resource.data.messageId == null || request.resource.data.messageId is string)
+        && (request.resource.data.messageText == null
+            || (request.resource.data.messageText is string && request.resource.data.messageText.size() <= 500))
+        && request.resource.data.createdAt is number
+        && request.auth.uid in get(/databases/$(database)/documents/groups/$(request.resource.data.groupId)).data.memberIds
+        && request.resource.data.reportedUserId in get(/databases/$(database)/documents/groups/$(request.resource.data.groupId)).data.memberIds
+        && request.resource.data.reporterId == request.auth.uid
+        && request.resource.data.reportedUserId != request.auth.uid
+        && request.resource.data.reason in ['spam', 'harassment', 'unsafe', 'inappropriate', 'other'];
+      allow read, update, delete: if false;
+    }
+
+    // Tally of who has reported a member in a group (one entry per reporter). Visible only to reporters,
+    // so a reported person can't see who reported them.
+    match /groupReports/{key} {
+      function groupMembers(gid) {
+        return get(/databases/$(database)/documents/groups/$(gid)).data.memberIds;
+      }
+      allow read: if signedIn()
+        && !key.matches('.*_' + request.auth.uid)   // the reported person can't look this up
+        && (resource == null || request.auth.uid in resource.data.reporterIds);
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['groupId', 'userId', 'reporterIds'])
+        && key == request.resource.data.groupId + '_' + request.resource.data.userId
+        && request.resource.data.reporterIds == [request.auth.uid]
+        && request.resource.data.userId != request.auth.uid
+        && request.auth.uid in groupMembers(request.resource.data.groupId)
+        && request.resource.data.userId in groupMembers(request.resource.data.groupId);
+      allow update: if signedIn()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reporterIds'])
+        && !(request.auth.uid in resource.data.reporterIds)
+        && request.resource.data.reporterIds.hasAll(resource.data.reporterIds)
+        && request.resource.data.reporterIds.size() == resource.data.reporterIds.size() + 1
+        && request.auth.uid in request.resource.data.reporterIds
+        && request.auth.uid in groupMembers(resource.data.groupId)
+        && resource.data.userId in groupMembers(resource.data.groupId)   // target must still be in the group
+        && resource.data.userId != request.auth.uid;                     // no self-reports
+      allow delete: if false;
+    }
+
+    match /{document=**} { allow read, write: if false; }
+  }
+}

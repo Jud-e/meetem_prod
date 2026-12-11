@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BottomNav } from '@/components/map/BottomNav';
+import { useBlocks } from '@/hooks/useBlocks';
 import { useMyGroups } from '@/hooks/useMyGroups';
 import { subscribeToLastMessage } from '@/services/chatService';
 import { currentUserId } from '@/services/currentUser';
@@ -19,11 +20,14 @@ function shortTime(millis: number): string {
 
 function GroupRow({ group, onOpen }: { group: Group; onOpen: () => void }) {
   const theme = useTheme();
+  const blocks = useBlocks();
   const [last, setLast] = useState<ChatMessage | null>(null);
 
   useEffect(() => subscribeToLastMessage(group.id, setLast), [group.id]);
 
-  const preview = last
+  const preview = last && blocks.ids.has(last.senderId)
+    ? 'Message from a blocked user'
+    : last
     ? `${last.senderId === currentUserId() ? 'You' : last.senderName}: ${last.text}`
     : 'No messages yet — say hi!';
 

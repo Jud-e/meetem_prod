@@ -1,0 +1,35 @@
+import { getAppCheck } from 'firebase-admin/app-check';
+import { getAuth } from 'firebase-admin/auth';
+
+/** What the API needs from Firebase Auth / App Check. Faked in tests. */
+export interface AuthProvider {
+  /** Returns the uid for a valid Firebase ID token, or null. */
+  verifyIdToken(token: string): Promise<{ uid: string } | null>;
+  verifyAppCheck(token: string): Promise<boolean>;
+  /** Account creation time in ms since epoch (0 if unknown). */
+  accountCreatedAt(uid: string): Promise<number>;
+}
+
+export const firebaseAuthProvider: AuthProvider = {
+  async verifyIdToken(token) {
+    try {
+      const decoded = await getAuth().verifyIdToken(token, true); // true = also reject revoked tokens
+      return { uid: decoded.uid };
+    } catch {
+      return null;
+    }
+  },
+  async verifyAppCheck(token) {
+    try {
+      await getAppCheck().verifyToken(token);
+      return true;
+    } catch {
+      return false;
+    }
+  },
+  async accountCreatedAt(uid) {
+    const user = await getAuth().getUser(uid);
+    const t = Date.parse(user.metadata.creationTime);
+    return Number.isFinite(t) ? t : 0;
+  },
+};

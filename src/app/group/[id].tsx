@@ -1,20 +1,24 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { doc, getDoc } from 'firebase/firestore';
+import { doc, onSnapshot } from 'firebase/firestore';
 import { useEffect, useRef, useState } from 'react';
 import {
-  Alert,
+  View,
+  Text,
+  StyleSheet,
   FlatList,
+  TextInput,
+  Pressable,
   KeyboardAvoidingView,
   Platform,
-  Pressable,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
+  Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { sendMessage, subscribeToMessages } from '@/services/chatService';
+import { ReportModal } from '@/components/safety/ReportModal';
+import { useBlocks } from '@/hooks/useBlocks';
+import { blockUser, reportMember, ReportReason } from '@/services/safetyService';
+
+import { subscribeToMessages, sendMessage } from '@/services/chatService';
 import { currentUserId, currentUserName } from '@/services/currentUser';
 import { db } from '@/services/firebase';
 import { leaveGroup } from '@/services/groupService';
@@ -37,12 +41,26 @@ export default function GroupChatScreen() {
   const [group, setGroup] = useState<Group | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [text, setText] = useState('');
+  const blocks = useBlocks();
+  const [reporting, setReporting] = useState<ChatMessage | null>(null);
 
   useEffect(() => {
     if (!id || !db) return;
-    getDoc(doc(db, 'groups', id)).then((snap) => {
-      if (snap.exists()) setGroup({ id: snap.id, ...(snap.data() as Omit<Group, 'id'>) });
-    });
+    // Live, so we notice if this member gets removed after reports.
+    return onSnapshot(
+      doc(db, 'groups', id),
+      (snap) => {
+        if (!snap.exists()) return;
+        const g = { id: snap.id, ...(snap.data() as Omit<Group, 'id'>) };
+        setGroup(g);
+        if (!g.memberIds.includes(uid)) {
+          Alert.alert('Removed from group', 'You were removed from this group after reports from other members.');
+          router.back();
+        }
+      },
+      (error) => console.warn('group listener failed', error),
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
   useEffect(() => {
@@ -54,11 +72,59 @@ export default function GroupChatScreen() {
     return unsubscribe;
   }, [id]);
 
+  // People you've blocked disappear from the chat for you.
+  const visibleMessages = messages.filter((m) => !blocks.ids.has(m.senderId));
+
   async function handleSend() {
     if (!id || !text.trim()) return;
     const toSend = text;
     setText('');
     await sendMessage(id, uid, currentUserName(), toSend);
+  }
+
+  // Press and hold someone else's message: report it or block them.
+  function openMessageActions(message: ChatMessage) {
+    Alert.alert(message.senderName, 'What would you like to do?', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Report message', onPress: () => setReporting(message) },
+      {
+        text: `Block ${message.senderName}`,
+        style: 'destructive',
+        onPress: () =>
+          Alert.alert(`Block ${message.senderName}?`, "You won't see their messages in any group. You can unblock them from your profile.", [
+            { text: 'Cancel', style: 'cancel' },
+            { text: 'Block', style: 'destructive', onPress: () => blockUser(uid, message.senderId, message.senderName) },
+          ]),
+      },
+    ]);
+  }
+
+  async function submitReport(reason: ReportReason) {
+    const m = reporting;
+    if (!m || !id) return;
+    try {
+      const outcome = await reportMember({
+        groupId: id,
+        reporterId: uid,
+        reportedUserId: m.senderId,
+        reportedName: m.senderName,
+        reason,
+        messageId: m.id,
+        messageText: m.text,
+      });
+      setReporting(null);
+      Alert.alert(
+        outcome.alreadyReported ? 'Already reported' : 'Report sent',
+        outcome.removed
+          ? `${m.senderName} has been removed from this group.`
+          : outcome.alreadyReported
+            ? `You've already reported ${m.senderName} in this group.`
+            : "Thanks. We've recorded your report.",
+      );
+    } catch (e) {
+      console.warn('reportMember failed', e);
+      Alert.alert('Could not send report', 'Please check your connection and try again.');
+    }
   }
 
   function confirmLeave() {
@@ -99,13 +165,15 @@ export default function GroupChatScreen() {
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <FlatList
           ref={listRef}
-          data={messages}
+          data={visibleMessages}
           keyExtractor={(m) => m.id}
           contentContainerStyle={{ padding: 16 }}
-          renderItem={({ item }) => <MessageBubble message={item} isMe={item.senderId === uid} />}
+          renderItem={({ item }) => (
+            <MessageBubble message={item} isMe={item.senderId === uid} onLongPress={() => openMessageActions(item)} />
+          )}
           ListEmptyComponent={
             <Text style={{ color: theme.textMuted, textAlign: 'center', marginTop: 40 }}>
-              No messages yet. Say hi 👋
+              No messages yet. Say hi 👋{'\n'}Press and hold a message to report or block someone.
             </Text>
           }
         />
@@ -123,15 +191,24 @@ export default function GroupChatScreen() {
           </Pressable>
         </View>
       </KeyboardAvoidingView>
+      <ReportModal
+        visible={!!reporting}
+        name={reporting?.senderName ?? ''}
+        excerpt={reporting?.text}
+        onCancel={() => setReporting(null)}
+        onSubmit={submitReport}
+      />
     </SafeAreaView>
   );
 }
 
-function MessageBubble({ message, isMe }: { message: ChatMessage; isMe: boolean }) {
+function MessageBubble({ message, isMe, onLongPress }: { message: ChatMessage; isMe: boolean; onLongPress: () => void }) {
   const theme = useTheme();
   return (
     <View style={[styles.bubbleWrap, { alignItems: isMe ? 'flex-end' : 'flex-start' }]}>
-      <View
+      <Pressable
+        onLongPress={isMe ? undefined : onLongPress}
+        delayLongPress={350}
         style={[
           styles.bubble,
           { backgroundColor: isMe ? theme.primary : theme.surface, borderColor: theme.border, borderWidth: isMe ? 0 : 1 },
@@ -143,7 +220,7 @@ function MessageBubble({ message, isMe }: { message: ChatMessage; isMe: boolean 
           </Text>
         ) : null}
         <Text style={{ color: isMe ? theme.onPrimary : theme.text }}>{message.text}</Text>
-      </View>
+      </Pressable>
     </View>
   );
 }

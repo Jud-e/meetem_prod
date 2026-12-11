@@ -42,3 +42,14 @@ example
 # generated native folders
 /ios
 /android
+
+# Firebase admin / service-account keys: never commit these
+serviceAccount*.json
+*-firebase-adminsdk-*.json
+*service-account*.json
+google-services.json
+GoogleService-Info.plist
+*.pem
+*.p12
+*.jks
+*.keystore

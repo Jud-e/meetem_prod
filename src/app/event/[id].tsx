@@ -14,8 +14,9 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { PrimaryButton } from '@/components/PrimaryButton';
-import { categoryMeta } from '@/data/categories';
+import { hasAcknowledgedSafetyTips, SafetyTipsModal } from '@/components/safety/SafetyTipsModal';
 import { eventImage } from '@/data/categoryImages';
+import { categoryMeta } from '@/data/categories';
 import { formatEventTime } from '@/data/eventFilters';
 import { nextStart, scheduleLabel } from '@/data/eventTime';
 import { useEvents, useMyInterests } from '@/hooks/useEvents';
@@ -35,6 +36,7 @@ function asId(value: string | string[] | undefined): string {
 const SHEET_ALPHA = 'EB'; // ~92%
 
 export default function EventDetailScreen() {
+  const [tipsAction, setTipsAction] = useState<(() => void) | null>(null);
   const { id: rawId } = useLocalSearchParams<{ id: string }>();
   const id = asId(rawId);
   const theme = useTheme();
@@ -128,14 +130,28 @@ export default function EventDetailScreen() {
     }
   }
 
-  async function handleTapGroup(group: Group) {
+  // First time joining/creating a group: show the safety tips, then continue.
+  async function withSafetyTips(action: () => void) {
+    if (await hasAcknowledgedSafetyTips()) action();
+    else setTipsAction(() => action);
+  }
+
+  function handleTapGroup(group: Group) {
+    withSafetyTips(() => doJoin(group));
+  }
+
+  async function doJoin(group: Group) {
     setPendingGroupId(group.id);
     const joined = await joinGroup(group.id, uid);
     setPendingGroupId(null);
     if (joined) router.push({ pathname: '/group/[id]', params: { id: group.id } });
   }
 
-  async function handleCreate() {
+  function handleCreate() {
+    withSafetyTips(doCreate);
+  }
+
+  async function doCreate() {
     setPendingGroupId('create');
     const groupId = await createGroup(ev.id, ev.name, uid, groupSize);
     setPendingGroupId(null);
@@ -262,6 +278,16 @@ export default function EventDetailScreen() {
           )}
         </ScrollView>
       </Animated.View>
+      <SafetyTipsModal
+        inline
+        visible={!!tipsAction}
+        onCancel={() => setTipsAction(null)}
+        onConfirm={() => {
+          const run = tipsAction;
+          setTipsAction(null);
+          run?.();
+        }}
+      />
     </View>
   );
 }

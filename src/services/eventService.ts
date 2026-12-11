@@ -93,6 +93,7 @@ export type NewEventInput = {
   lng: number;
   schedule?: EventSchedule;
   venue?: string;
+  publicPlace?: boolean;
   imageData?: string; // data:image/jpeg;base64,...
 };
 
@@ -112,9 +113,21 @@ export async function createEvent(input: NewEventInput, userId: string): Promise
   };
   if (input.schedule) data.schedule = input.schedule;
   if (input.venue?.trim()) data.venue = input.venue.trim();
+  data.publicPlace = true; // enforced by firestore.rules: community events must be in public places
   if (input.imageData) data.imageData = input.imageData;
-  const ref = await addDoc(collection(db, 'events'), data);
-  await toggleInterest(ref.id, userId);
+  let ref;
+  try {
+    ref = await addDoc(collection(db, 'events'), data);
+  } catch (e) {
+    console.warn('createEvent: writing the event document failed', e);
+    throw e;
+  }
+  try {
+    await toggleInterest(ref.id, userId);
+  } catch (e) {
+    // The event itself exists at this point; only the creator's own "interested" mark failed.
+    console.warn('createEvent: event saved, but marking the creator as interested failed', e);
+  }
   return ref.id;
 }
 
