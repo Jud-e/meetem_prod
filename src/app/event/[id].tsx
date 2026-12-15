@@ -2,6 +2,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Animated,
   Image,
   PanResponder,
@@ -142,9 +143,16 @@ export default function EventDetailScreen() {
 
   async function doJoin(group: Group) {
     setPendingGroupId(group.id);
-    const joined = await joinGroup(group.id, uid);
-    setPendingGroupId(null);
-    if (joined) router.push({ pathname: '/group/[id]', params: { id: group.id } });
+    try {
+      const joined = await joinGroup(group.id, uid);
+      if (joined) router.push({ pathname: '/group/[id]', params: { id: group.id } });
+      else Alert.alert("Couldn't join", 'This group is full, or you are not able to join it.');
+    } catch (e) {
+      console.warn('joinGroup failed', e);
+      Alert.alert("Couldn't join", 'Something went wrong. Please try again.');
+    } finally {
+      setPendingGroupId(null);
+    }
   }
 
   function handleCreate() {
@@ -153,9 +161,15 @@ export default function EventDetailScreen() {
 
   async function doCreate() {
     setPendingGroupId('create');
-    const groupId = await createGroup(ev.id, ev.name, uid, groupSize);
-    setPendingGroupId(null);
-    if (groupId) router.push({ pathname: '/group/[id]', params: { id: groupId } });
+    try {
+      const groupId = await createGroup(ev.id, ev.name, uid, groupSize);
+      if (groupId) router.push({ pathname: '/group/[id]', params: { id: groupId } });
+    } catch (e) {
+      console.warn('createGroup failed', e);
+      Alert.alert("Couldn't create the group", 'Something went wrong. Please try again.');
+    } finally {
+      setPendingGroupId(null);
+    }
   }
 
   return (

@@ -43,6 +43,9 @@ export default function GroupChatScreen() {
   const [text, setText] = useState('');
   const blocks = useBlocks();
   const [reporting, setReporting] = useState<ChatMessage | null>(null);
+  // Removal detection: only react once we've actually seen ourselves in the group, and not when we leave on purpose.
+  const wasMember = useRef(false);
+  const leaving = useRef(false);
 
   useEffect(() => {
     if (!id || !db) return;
@@ -53,7 +56,14 @@ export default function GroupChatScreen() {
         if (!snap.exists()) return;
         const g = { id: snap.id, ...(snap.data() as Omit<Group, 'id'>) };
         setGroup(g);
-        if (!g.memberIds.includes(uid)) {
+        if (g.memberIds.includes(uid)) {
+          wasMember.current = true;
+          return;
+        }
+        // A first snapshot can be stale (from before our join arrived), so only treat "not a member" as a
+        // removal after we've been seen as a member, and never when we chose to leave.
+        if (wasMember.current && !leaving.current) {
+          wasMember.current = false;
           Alert.alert('Removed from group', 'You were removed from this group after reports from other members.');
           router.back();
         }
@@ -133,6 +143,7 @@ export default function GroupChatScreen() {
       {
         text: 'Leave',
         onPress: async () => {
+          leaving.current = true;
           if (id) await leaveGroup(id, uid, false);
           router.back();
         },
@@ -141,6 +152,7 @@ export default function GroupChatScreen() {
         text: "Leave and don't rejoin",
         style: 'destructive',
         onPress: async () => {
+          leaving.current = true;
           if (id) await leaveGroup(id, uid, true);
           router.back();
         },
