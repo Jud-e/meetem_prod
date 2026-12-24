@@ -31,7 +31,7 @@ export function messagesRouter(store: Store, config: Config): Router {
 
     // The display name comes from the server's own record, so nobody can send as someone else's name.
     const profile = await store.getProfile(uid);
-    if (!profile?.username) return void res.status(403).json({ error: 'Choose a username first.' });
+    if (!profile?.username) return void res.status(403).json({ error: 'Choose a username first.', code: 'username_required' });
 
     const id = await store.addMessage(groupId, {
       senderId: uid,

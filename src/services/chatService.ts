@@ -1,6 +1,7 @@
-import { addDoc, collection, limit, onSnapshot, orderBy, query, Unsubscribe } from 'firebase/firestore';
-import { ChatMessage } from '../types/models';
+import { collection, onSnapshot, query, orderBy, limit, Unsubscribe } from 'firebase/firestore';
+import { apiFetch } from './api';
 import { db } from './firebase';
+import { ChatMessage } from '../types/models';
 
 function messagesCol(groupId: string) {
   if (!db) return null;
@@ -11,7 +12,7 @@ export function subscribeToMessages(groupId: string, callback: (messages: ChatMe
   const col = messagesCol(groupId);
   if (!col) {
     callback([]);
-    return () => { };
+    return () => {};
   }
 
   const q = query(col, orderBy('sentAt', 'asc'));
@@ -28,22 +29,14 @@ export function subscribeToMessages(groupId: string, callback: (messages: ChatMe
   );
 }
 
-export async function sendMessage(
-  groupId: string,
-  senderId: string,
-  senderName: string,
-  text: string,
-): Promise<void> {
-  const col = messagesCol(groupId);
-  if (!col) return;
+/**
+ * Sends a message through the MeetEm server. The server checks you're a member, rate-limits, and fills in
+ * your username and the time itself, so none of those can be faked from the app.
+ */
+export async function sendMessage(groupId: string, text: string): Promise<void> {
   const trimmed = text.trim();
   if (!trimmed) return;
-  await addDoc(col, {
-    senderId,
-    senderName,
-    text: trimmed,
-    sentAt: Date.now(),
-  });
+  await apiFetch(`/groups/${encodeURIComponent(groupId)}/messages`, { method: 'POST', body: { text: trimmed } });
 }
 
 /** Live-subscribes to just the newest message in a group (null if the chat is empty). */
@@ -51,7 +44,7 @@ export function subscribeToLastMessage(groupId: string, callback: (message: Chat
   const col = messagesCol(groupId);
   if (!col) {
     callback(null);
-    return () => { };
+    return () => {};
   }
   const q = query(col, orderBy('sentAt', 'desc'), limit(1));
   return onSnapshot(

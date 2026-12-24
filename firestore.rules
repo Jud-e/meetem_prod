@@ -111,7 +111,7 @@ service cloud.firestore {
         && request.resource.data.maxMembers >= 2
         && request.resource.data.maxMembers <= 20;
 
-      // Updates: join, leave, or removal of a member who has been reported by 3+ different members.
+      // Updates: join or leave yourself. Removing a reported member is done by the backend (admin access).
       allow update: if signedIn()
         && request.resource.data.memberIds is list
         && request.resource.data.excludedUserIds is list
@@ -120,7 +120,7 @@ service cloud.firestore {
         && request.resource.data.excludedUserIds.toSet().size() == request.resource.data.excludedUserIds.size()
         && request.resource.data.memberCount == request.resource.data.memberIds.size()
         && request.resource.data.memberCount <= resource.data.get('maxMembers', 20)
-        && (joinOrLeaveSelf() || removeReportedMember(groupId));
+        && joinOrLeaveSelf();
 
       // Join or leave: only membership fields change, and only for yourself.
       function joinOrLeaveSelf() {
@@ -150,39 +150,13 @@ service cloud.firestore {
           );
       }
 
-      // Any member can carry out a removal, but only once 3+ different members have reported the person.
-      function removeReportedMember(gid) {
-        return request.resource.data.diff(resource.data).affectedKeys()
-             .hasOnly(['memberIds', 'memberCount', 'excludedUserIds', 'lastRemovedUserId'])
-          && request.auth.uid in resource.data.memberIds
-          && request.resource.data.lastRemovedUserId in resource.data.memberIds
-          && !(request.resource.data.lastRemovedUserId in request.resource.data.memberIds)
-          && request.resource.data.memberIds.size() == resource.data.memberIds.size() - 1
-          && resource.data.memberIds.hasAll(request.resource.data.memberIds)
-          && request.resource.data.lastRemovedUserId in request.resource.data.excludedUserIds
-          && request.resource.data.excludedUserIds.hasAll(resource.data.excludedUserIds)
-          && request.resource.data.excludedUserIds.size() <= resource.data.excludedUserIds.size() + 1
-          && get(/databases/$(database)/documents/groupReports/$(gid + '_' + request.resource.data.lastRemovedUserId))
-               .data.reporterIds.size() >= 3;
-      }
-
       match /messages/{messageId} {
         function isMember() {
           return request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.memberIds;
         }
         allow read: if signedIn() && isMember();
-        allow create: if signedIn() && isMember()
-          && request.resource.data.keys().hasOnly(['senderId', 'senderName', 'text', 'sentAt'])
-          && request.resource.data.senderId == request.auth.uid
-          // timestamp must be close to the server's clock (stops fake ordering)
-          && request.resource.data.sentAt is number
-          && request.resource.data.sentAt > request.time.toMillis() - 600000
-          && request.resource.data.sentAt < request.time.toMillis() + 600000
-          && request.resource.data.text is string
-          && request.resource.data.text.size() > 0
-          && request.resource.data.text.size() <= 2000
-          && request.resource.data.senderName is string
-          && request.resource.data.senderName.size() <= 40;
+        // Messages are written by the backend (rate limits, server-side name and time). Clients only read.
+        allow create: if false;
         allow update, delete: if false;
       }
     }
@@ -197,51 +171,13 @@ service cloud.firestore {
         && request.resource.data.blockedAt is number;
     }
 
-    // Full reports: write-only for members. Reviewed by admins in the Firebase console.
+    // Reports and the per-person report tallies are written and read only by the backend (admin access).
+    // Reviewed by admins in the Firebase console.
     match /reports/{reportId} {
-      allow create: if signedIn()
-        && request.resource.data.keys().hasOnly(['groupId', 'reporterId', 'reportedUserId', 'reportedName',
-             'reason', 'messageId', 'messageText', 'createdAt'])
-        && request.resource.data.groupId is string
-        && request.resource.data.reportedName is string && request.resource.data.reportedName.size() <= 40
-        && (request.resource.data.messageId == null || request.resource.data.messageId is string)
-        && (request.resource.data.messageText == null
-            || (request.resource.data.messageText is string && request.resource.data.messageText.size() <= 500))
-        && request.resource.data.createdAt is number
-        && request.auth.uid in get(/databases/$(database)/documents/groups/$(request.resource.data.groupId)).data.memberIds
-        && request.resource.data.reportedUserId in get(/databases/$(database)/documents/groups/$(request.resource.data.groupId)).data.memberIds
-        && request.resource.data.reporterId == request.auth.uid
-        && request.resource.data.reportedUserId != request.auth.uid
-        && request.resource.data.reason in ['spam', 'harassment', 'unsafe', 'inappropriate', 'other'];
-      allow read, update, delete: if false;
+      allow read, write: if false;
     }
-
-    // Tally of who has reported a member in a group (one entry per reporter). Visible only to reporters,
-    // so a reported person can't see who reported them.
     match /groupReports/{key} {
-      function groupMembers(gid) {
-        return get(/databases/$(database)/documents/groups/$(gid)).data.memberIds;
-      }
-      allow read: if signedIn()
-        && !key.matches('.*_' + request.auth.uid)   // the reported person can't look this up
-        && (resource == null || request.auth.uid in resource.data.reporterIds);
-      allow create: if signedIn()
-        && request.resource.data.keys().hasOnly(['groupId', 'userId', 'reporterIds'])
-        && key == request.resource.data.groupId + '_' + request.resource.data.userId
-        && request.resource.data.reporterIds == [request.auth.uid]
-        && request.resource.data.userId != request.auth.uid
-        && request.auth.uid in groupMembers(request.resource.data.groupId)
-        && request.resource.data.userId in groupMembers(request.resource.data.groupId);
-      allow update: if signedIn()
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reporterIds'])
-        && !(request.auth.uid in resource.data.reporterIds)
-        && request.resource.data.reporterIds.hasAll(resource.data.reporterIds)
-        && request.resource.data.reporterIds.size() == resource.data.reporterIds.size() + 1
-        && request.auth.uid in request.resource.data.reporterIds
-        && request.auth.uid in groupMembers(resource.data.groupId)
-        && resource.data.userId in groupMembers(resource.data.groupId)   // target must still be in the group
-        && resource.data.userId != request.auth.uid;                     // no self-reports
-      allow delete: if false;
+      allow read, write: if false;
     }
 
     match /{document=**} { allow read, write: if false; }

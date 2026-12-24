@@ -1,6 +1,8 @@
 import { AppTextInput } from '@/components/AppTextInput';
 import { PrimaryButton } from '@/components/PrimaryButton';
-import { authErrorMessage, setUsername as saveUsername } from '@/services/authService';
+import { friendlyError } from '@/services/api';
+import { setUsername as saveUsername } from '@/services/authService';
+import { auth } from '@/services/firebase';
 import { useTheme } from '@/theme/ThemeProvider';
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
@@ -10,22 +12,26 @@ import { SafeAreaView } from "react-native-safe-area-context";
 export default function UsernamePickScreen() {
   const theme = useTheme();
   const router = useRouter();
-  const [username, setUsername] = useState('');
+  // Existing accounts already have a display name: offer it (cleaned up to the allowed characters) as the starting point.
+  const [username, setUsername] = useState(() =>
+    (auth?.currentUser?.displayName ?? '').toLowerCase().replace(/[^a-z0-9_.]/g, '').slice(0, 20),
+  );
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
   async function handleContinue() {
     const clean = username.trim().replace(/^@/, '');
-    if (clean.length < 3) {
-      setError('Username must be at least 3 characters');
+    if (!/^[a-zA-Z0-9_.]{3,20}$/.test(clean)) {
+      setError('Use 3-20 characters: letters, numbers, "_" or ".".');
       return;
     }
     setLoading(true);
     try {
+      setError('');
       await saveUsername(clean);
       router.push('/success');
     } catch (e) {
-      setError(authErrorMessage(e));
+      setError(friendlyError(e));
     } finally {
       setLoading(false);
     }
@@ -44,7 +50,7 @@ export default function UsernamePickScreen() {
 
         <AppTextInput
           label="Username"
-          placeholder="@sarah.chen"
+          placeholder="sarah.chen"
           value={username}
           onChangeText={setUsername}
           autoCapitalize="none"

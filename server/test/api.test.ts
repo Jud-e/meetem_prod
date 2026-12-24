@@ -96,7 +96,8 @@ describe('messages', () => {
   it('requires a username before chatting', async () => {
     const { app, as, store } = setup();
     store.profiles.delete('alice');
-    await request(app).post('/v1/groups/g1/messages').set(as('alice')).send({ text: 'hi' }).expect(403);
+    const res = await request(app).post('/v1/groups/g1/messages').set(as('alice')).send({ text: 'hi' }).expect(403);
+    expect(res.body.code).toBe('username_required');
   });
   it('rate limits bursts per account, not per other accounts', async () => {
     const { app, as } = setup();

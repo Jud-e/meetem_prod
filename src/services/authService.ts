@@ -1,4 +1,5 @@
 import { createUserWithEmailAndPassword, signInWithEmailAndPassword, updateProfile } from 'firebase/auth';
+import { apiFetch } from './api';
 import { auth } from './firebase';
 
 /** Turns Firebase auth error codes into messages a person can act on. */
@@ -40,9 +41,17 @@ export async function logIn(email: string, password: string): Promise<void> {
   await signInWithEmailAndPassword(requireAuth(), email.trim(), password);
 }
 
-/** The username becomes the display name other people see in chat. */
-export async function setUsername(username: string): Promise<void> {
+/**
+ * Claims a username on the server (3-20 characters: a-z, 0-9, "_" and "."; unique across MeetEm) and then
+ * uses it as the display name. Throws an ApiError with a readable message if it's taken or invalid.
+ */
+export async function setUsername(username: string): Promise<string> {
   const user = requireAuth().currentUser;
   if (!user) throw new Error('Not signed in.');
-  await updateProfile(user, { displayName: username.trim().replace(/^@/, '') });
+  const res = await apiFetch<{ username: string }>('/username', {
+    method: 'POST',
+    body: { username: username.trim().replace(/^@/, '') },
+  });
+  await updateProfile(user, { displayName: res.username });
+  return res.username;
 }

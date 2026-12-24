@@ -127,89 +127,51 @@ test('cannot exceed group capacity', async () => {
   await assertFails(updateDoc(doc(as('dave'), 'groups/g1'), { memberIds: ['alice', 'bob', 'carol', 'dave'], memberCount: 4 }));
 });
 
-// ---------- reports + removal ----------
-const removeCarol = (db) => updateDoc(doc(db, 'groups/g1'), {
-  memberIds: ['alice', 'bob'], memberCount: 2, excludedUserIds: ['banned1', 'carol'], lastRemovedUserId: 'carol',
-});
-test('removal is rejected with fewer than 3 reports', async () => {
-  await env.withSecurityRulesDisabled((c) => setDoc(doc(c.firestore(), 'groupReports/g1_carol'), { groupId: 'g1', userId: 'carol', reporterIds: ['alice', 'bob'] }));
-  await assertFails(removeCarol(as('alice')));
-});
-test('removal is allowed with 3 reports', async () => {
-  await env.withSecurityRulesDisabled((c) => setDoc(doc(c.firestore(), 'groupReports/g1_carol'), { groupId: 'g1', userId: 'carol', reporterIds: ['alice', 'bob', 'dave'] }));
-  await assertSucceeds(removeCarol(as('alice')));
-});
-test('removal without any report doc is rejected', () => assertFails(removeCarol(as('alice'))));
-test('non-member cannot trigger removal', async () => {
-  await env.withSecurityRulesDisabled((c) => setDoc(doc(c.firestore(), 'groupReports/g1_carol'), { groupId: 'g1', userId: 'carol', reporterIds: ['alice', 'bob', 'dave'] }));
-  await assertFails(removeCarol(as('mallory')));
-});
-test('LOOPHOLE: removal that also kicks a second person is rejected', async () => {
-  await env.withSecurityRulesDisabled((c) => setDoc(doc(c.firestore(), 'groupReports/g1_carol'), { groupId: 'g1', userId: 'carol', reporterIds: ['alice', 'bob', 'dave'] }));
+// ---------- backend-only data: clients can no longer write messages, reports or tallies ----------
+const seedTally = (reporters) =>
+  env.withSecurityRulesDisabled((c) => setDoc(doc(c.firestore(), 'groupReports/g1_carol'), { groupId: 'g1', userId: 'carol', reporterIds: reporters }));
+
+test('clients cannot remove a member, even with 3 reports on file', async () => {
+  await seedTally(['alice', 'bob', 'dave']);
   await assertFails(updateDoc(doc(as('alice'), 'groups/g1'), {
-    memberIds: ['alice', 'ghost'], memberCount: 2, excludedUserIds: ['banned1', 'carol'], lastRemovedUserId: 'carol',
+    memberIds: ['alice', 'bob'], memberCount: 2, excludedUserIds: ['banned1', 'carol'], lastRemovedUserId: 'carol',
   }));
 });
-test('member can file first report with only themselves as reporter', () =>
-  assertSucceeds(setDoc(doc(as('alice'), 'groupReports/g1_carol'), { groupId: 'g1', userId: 'carol', reporterIds: ['alice'] })));
-test('cannot create a tally pre-filled with fake reporters', () =>
-  assertFails(setDoc(doc(as('alice'), 'groupReports/g1_carol'), { groupId: 'g1', userId: 'carol', reporterIds: ['alice', 'x', 'y'] })));
-test('non-member cannot report', () =>
-  assertFails(setDoc(doc(as('mallory'), 'groupReports/g1_carol'), { groupId: 'g1', userId: 'carol', reporterIds: ['mallory'] })));
-test('same reporter cannot be counted twice', async () => {
-  await env.withSecurityRulesDisabled((c) => setDoc(doc(c.firestore(), 'groupReports/g1_carol'), { groupId: 'g1', userId: 'carol', reporterIds: ['alice'] }));
-  await assertFails(updateDoc(doc(as('alice'), 'groupReports/g1_carol'), { reporterIds: ['alice', 'alice'] }));
-});
-test('second distinct reporter is accepted', async () => {
-  await env.withSecurityRulesDisabled((c) => setDoc(doc(c.firestore(), 'groupReports/g1_carol'), { groupId: 'g1', userId: 'carol', reporterIds: ['alice'] }));
-  await assertSucceeds(updateDoc(doc(as('bob'), 'groupReports/g1_carol'), { reporterIds: ['alice', 'bob'] }));
-});
-test('reported person cannot look up reports about themselves', () =>
-  assertFails(getDoc(doc(as('carol'), 'groupReports/g1_carol'))));
-test('LOOPHOLE: target cannot add themselves to an existing tally', async () => {
-  await env.withSecurityRulesDisabled((c) => setDoc(doc(c.firestore(), 'groupReports/g1_carol'), { groupId: 'g1', userId: 'carol', reporterIds: ['alice'] }));
-  await assertFails(updateDoc(doc(as('carol'), 'groupReports/g1_carol'), { reporterIds: ['alice', 'carol'] }));
-});
-test('tally cannot grow after the target has left the group', async () => {
-  await env.withSecurityRulesDisabled(async (c) => {
-    await setDoc(doc(c.firestore(), 'groupReports/g1_carol'), { groupId: 'g1', userId: 'carol', reporterIds: ['alice'] });
-    await updateDoc(doc(c.firestore(), 'groups/g1'), { memberIds: ['alice', 'bob'], memberCount: 2 });
-  });
+test('clients cannot create or edit report tallies', async () => {
+  await assertFails(setDoc(doc(as('alice'), 'groupReports/g1_carol'), { groupId: 'g1', userId: 'carol', reporterIds: ['alice'] }));
+  await seedTally(['alice']);
   await assertFails(updateDoc(doc(as('bob'), 'groupReports/g1_carol'), { reporterIds: ['alice', 'bob'] }));
 });
-test('full report about a non-member is rejected', () =>
-  assertFails(addDoc(collection(as('alice'), 'reports'), { ...goodReport('alice'), reportedUserId: 'stranger' })));
-test('cannot report yourself', () =>
-  assertFails(setDoc(doc(as('alice'), 'groupReports/g1_alice'), { groupId: 'g1', userId: 'alice', reporterIds: ['alice'] })));
-const goodReport = (rid) => ({ groupId: 'g1', reporterId: rid, reportedUserId: 'carol', reportedName: 'carol', reason: 'spam', messageId: null, messageText: null, createdAt: Date.now() });
-test('valid report is accepted and unreadable', async () => {
-  const ref = await assertSucceeds(addDoc(collection(as('alice'), 'reports'), goodReport('alice')));
+test('clients cannot read report tallies (not even reporters or the reported person)', async () => {
+  await seedTally(['alice']);
+  await assertFails(getDoc(doc(as('alice'), 'groupReports/g1_carol')));
+  await assertFails(getDoc(doc(as('carol'), 'groupReports/g1_carol')));
+  await assertFails(getDoc(doc(as('mallory'), 'groupReports/g1_carol')));
+});
+test('clients cannot file or read full reports directly', async () => {
+  const report = { groupId: 'g1', reporterId: 'alice', reportedUserId: 'carol', reportedName: 'carol', reason: 'spam', messageId: null, messageText: null, createdAt: Date.now() };
+  const ref = await env.withSecurityRulesDisabled((c) => addDoc(collection(c.firestore(), 'reports'), report));
+  await assertFails(addDoc(collection(as('alice'), 'reports'), report));
   await assertFails(getDoc(doc(as('alice'), 'reports', ref.id)));
 });
-test('report from a non-member is rejected', () => assertFails(addDoc(collection(as('mallory'), 'reports'), goodReport('mallory'))));
-test('report with huge message text is rejected', () =>
-  assertFails(addDoc(collection(as('alice'), 'reports'), { ...goodReport('alice'), messageText: 'x'.repeat(501) })));
-
-// ---------- messages ----------
-const msg = (uid, extra = {}) => ({ senderId: uid, senderName: uid, text: 'hi', sentAt: Date.now(), ...extra });
-test('member can send a message', () => assertSucceeds(addDoc(collection(as('alice'), 'groups/g1/messages'), msg('alice'))));
-test('non-member cannot send or read', async () => {
-  await assertFails(addDoc(collection(as('mallory'), 'groups/g1/messages'), msg('mallory')));
-  await assertFails(getDocs(collection(as('mallory'), 'groups/g1/messages')));
-});
-test('cannot send as another user', () => assertFails(addDoc(collection(as('alice'), 'groups/g1/messages'), msg('bob'))));
-test('LOOPHOLE: fake timestamp is rejected', () =>
-  assertFails(addDoc(collection(as('alice'), 'groups/g1/messages'), msg('alice', { sentAt: Date.now() + 86400000 * 365 }))));
-test('message with extra fields is rejected', () =>
-  assertFails(addDoc(collection(as('alice'), 'groups/g1/messages'), msg('alice', { pinned: true }))));
-test('messages are immutable', async () => {
-  const ref = await addDoc(collection(as('alice'), 'groups/g1/messages'), msg('alice'));
+test('clients cannot send messages directly (the backend does)', () =>
+  assertFails(addDoc(collection(as('alice'), 'groups/g1/messages'), { senderId: 'alice', senderName: 'alice', text: 'hi', sentAt: Date.now() })));
+test('non-members cannot read the chat', () => assertFails(getDocs(collection(as('mallory'), 'groups/g1/messages'))));
+test('messages are immutable for clients', async () => {
+  const ref = await env.withSecurityRulesDisabled((c) =>
+    addDoc(collection(c.firestore(), 'groups/g1/messages'), { senderId: 'alice', senderName: 'alice', text: 'hi', sentAt: Date.now() }));
   await assertFails(updateDoc(doc(as('alice'), 'groups/g1/messages', ref.id), { text: 'edited' }));
   await assertFails(deleteDoc(doc(as('alice'), 'groups/g1/messages', ref.id)));
 });
 test('removed member can no longer read the chat', async () => {
   await env.withSecurityRulesDisabled((c) => updateDoc(doc(c.firestore(), 'groups/g1'), { memberIds: ['alice', 'bob'], memberCount: 2 }));
   await assertFails(getDocs(collection(as('carol'), 'groups/g1/messages')));
+});
+test('a user profile or username record cannot be read or written by clients', async () => {
+  await assertFails(setDoc(doc(as('alice'), 'users/alice'), { username: 'someone_else' }));
+  await assertFails(getDoc(doc(as('alice'), 'users/alice')));
+  await assertFails(setDoc(doc(as('alice'), 'usernames/admin'), { ownerId: 'alice' }));
+  await assertFails(getDoc(doc(as('alice'), 'usernames/alice')));
 });
 
 // ---------- blocks / default deny ----------

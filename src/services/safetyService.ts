@@ -1,16 +1,12 @@
 import {
-  addDoc,
-  arrayRemove,
-  arrayUnion,
   collection,
   deleteDoc,
   doc,
-  increment,
   onSnapshot,
-  runTransaction,
   setDoc,
   Unsubscribe,
 } from 'firebase/firestore';
+import { apiFetch } from './api';
 import { db } from './firebase';
 
 export type ReportReason = 'spam' | 'harassment' | 'unsafe' | 'inappropriate' | 'other';
@@ -36,68 +32,26 @@ export type ReportInput = {
   messageText?: string;
 };
 
-export type ReportOutcome = { reportCount: number; removed: boolean; alreadyReported: boolean };
+export type ReportOutcome = { removed: boolean; alreadyReported: boolean };
 
 /**
- * Reports a member. Each member can report a given person once per group; when REMOVAL_THRESHOLD
- * different members have reported them, they're removed from the group and can't rejoin it.
+ * Reports a member through the MeetEm server. Each member can report a given person once per group; when
+ * REMOVAL_THRESHOLD different members have reported them, the server removes them from the group.
  */
 export async function reportMember(input: ReportInput): Promise<ReportOutcome> {
-  if (!db) throw new Error('Firebase is not configured.');
-  const firestore = db;
-  const key = `${input.groupId}_${input.reportedUserId}`;
-  const tallyRef = doc(firestore, 'groupReports', key);
-
-  // 1. Count this reporter once (deterministic doc id, one entry per reporter).
-  const { reportCount, alreadyReported } = await runTransaction(firestore, async (tx) => {
-    const snap = await tx.get(tallyRef);
-    if (!snap.exists()) {
-      tx.set(tallyRef, { groupId: input.groupId, userId: input.reportedUserId, reporterIds: [input.reporterId] });
-      return { reportCount: 1, alreadyReported: false };
-    }
-    const ids = (snap.data().reporterIds as string[]) ?? [];
-    if (ids.includes(input.reporterId)) return { reportCount: ids.length, alreadyReported: true };
-    tx.update(tallyRef, { reporterIds: arrayUnion(input.reporterId) });
-    return { reportCount: ids.length + 1, alreadyReported: false };
-  });
-
-  // 2. Keep the full report (reason + the message) for later review in the Firebase console.
-  if (!alreadyReported) {
-    await addDoc(collection(firestore, 'reports'), {
-      groupId: input.groupId,
-      reporterId: input.reporterId,
-      reportedUserId: input.reportedUserId,
-      reportedName: input.reportedName,
-      reason: input.reason,
-      messageId: input.messageId ?? null,
-      messageText: input.messageText?.slice(0, 500) ?? null,
-      createdAt: Date.now(),
-    });
-  }
-
-  // 3. Enough different reporters: remove them from the group.
-  let removed = false;
-  if (reportCount >= REMOVAL_THRESHOLD) removed = await removeReportedMember(input.groupId, input.reportedUserId);
-  return { reportCount, removed, alreadyReported };
-}
-
-async function removeReportedMember(groupId: string, userId: string): Promise<boolean> {
-  if (!db) return false;
-  const firestore = db;
-  const ref = doc(firestore, 'groups', groupId);
-  return runTransaction(firestore, async (tx) => {
-    const snap = await tx.get(ref);
-    if (!snap.exists()) return false;
-    const memberIds = (snap.data().memberIds as string[]) ?? [];
-    if (!memberIds.includes(userId)) return true; // already gone
-    tx.update(ref, {
-      memberIds: arrayRemove(userId),
-      memberCount: increment(-1),
-      excludedUserIds: arrayUnion(userId),
-      lastRemovedUserId: userId, // lets the security rules verify which member is being removed
-    });
-    return true;
-  });
+  const res = await apiFetch<{ alreadyReported: boolean; removed: boolean }>(
+    `/groups/${encodeURIComponent(input.groupId)}/reports`,
+    {
+      method: 'POST',
+      body: {
+        reportedUserId: input.reportedUserId,
+        reason: input.reason,
+        messageId: input.messageId ?? null,
+        messageText: input.messageText?.slice(0, 500) ?? null,
+      },
+    },
+  );
+  return { removed: res.removed, alreadyReported: res.alreadyReported };
 }
 
 // ---------- Blocking ----------
