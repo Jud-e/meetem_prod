@@ -1,5 +1,4 @@
 import {
-  addDoc,
   collection,
   deleteDoc,
   doc,
@@ -9,6 +8,7 @@ import {
   Unsubscribe,
   where,
 } from 'firebase/firestore';
+import { apiFetch } from './api';
 import { db } from './firebase';
 import { EventCategory, EventItem, EventSchedule } from '../types/models';
 
@@ -97,38 +97,24 @@ export type NewEventInput = {
   imageData?: string; // data:image/jpeg;base64,...
 };
 
-/** Creates a community event and marks the creator as its first interested person. */
-export async function createEvent(input: NewEventInput, userId: string): Promise<string | null> {
-  if (!db) return null;
-  const data: Record<string, unknown> = {
+/**
+ * Creates a community event through the backend (which enforces public places, size limits and a daily cap,
+ * and marks the creator as the first interested person). Returns the new event id.
+ */
+export async function createEvent(input: NewEventInput, _userId?: string): Promise<string | null> {
+  const body: Record<string, unknown> = {
     name: input.name.trim(),
     category: input.category,
     time: input.time,
     lat: input.lat,
     lng: input.lng,
-    interestCount: 0,
-    isUgc: true,
-    createdBy: userId,
-    createdAt: Date.now(),
+    venue: (input.venue ?? '').trim(),
+    publicPlace: true, // the form requires it; the server insists on it
   };
-  if (input.schedule) data.schedule = input.schedule;
-  if (input.venue?.trim()) data.venue = input.venue.trim();
-  data.publicPlace = true; // enforced by firestore.rules: community events must be in public places
-  if (input.imageData) data.imageData = input.imageData;
-  let ref;
-  try {
-    ref = await addDoc(collection(db, 'events'), data);
-  } catch (e) {
-    console.warn('createEvent: writing the event document failed', e);
-    throw e;
-  }
-  try {
-    await toggleInterest(ref.id, userId);
-  } catch (e) {
-    // The event itself exists at this point; only the creator's own "interested" mark failed.
-    console.warn('createEvent: event saved, but marking the creator as interested failed', e);
-  }
-  return ref.id;
+  if (input.schedule) body.schedule = input.schedule;
+  if (input.imageData) body.imageData = input.imageData;
+  const res = await apiFetch<{ id: string }>('/events', { method: 'POST', body });
+  return res.id;
 }
 
 export async function deleteEvent(eventId: string): Promise<void> {

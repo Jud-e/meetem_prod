@@ -50,9 +50,10 @@ Rules tests: `npx firebase emulators:exec --only firestore --project demo-meetem
 ## 4. Backend plan (`server/`)
 
 Node + TypeScript + Express + firebase-admin. Verifies Firebase ID tokens and (when enabled) App Check tokens.
-Phase 1 endpoints: send message, claim username, file report. Phase 2: interest toggle, group join/leave, create event/group,
-block-aware joins, moderation queue. After the app uses the API, **lock Firestore rules down** so clients can no longer
-write those collections directly. Until then the backend adds no protection, because clients can still write directly.
+Phase 1 endpoints: send message, claim username, file report. **Phase 1 is now wired into the app** (`src/services/api.ts`)
+and `firestore.rules` denies direct client writes to messages, reports, report tallies, usernames and member removal.
+`firestore.rules.phase1` is the previous ruleset (use it only to roll back). Event creation and group creation are also server-side now (public-place rule, 5 events per day, the 3-interested threshold for community events enforced by the server, group titles taken from the stored event). Join, leave and interest toggles still go straight to Firestore: the rules already stop tampering there, so they are not yet rate-limited. Chat photos (JPEG data URIs, 200k chars max, 3 per minute) and account deletion are also server-side. Phase 2: interest toggle, group join/leave, create event/group,
+block-aware joins, moderation queue. The app must be able to reach the backend, or chat, reporting and usernames stop working.
 
 ## 5. Accounts and privacy
 
@@ -60,10 +61,10 @@ write those collections directly. Until then the backend adds no protection, bec
 |---|---|---|
 | 1 | Email verification | Deferred (last) |
 | 2 | Password rules and reset flow | Deferred (last) |
-| 3 | Username uniqueness | Backend phase 1 |
-| 4 | Account deletion (required by app stores) | Open |
-| 5 | Privacy policy and data retention (for example delete reports after 90 days) | Open |
-| 6 | Audit what is stored about users' own location (should be nothing) | Open |
+| 3 | Username uniqueness | Done (server): format, reserved words, 14-day hold; needs real-device test |
+| 4 | Account deletion (required by app stores) | Done (server `POST /v1/account/delete`; needs real-project test and a collection-group index on `messages.senderId`, scope Collection group, so chat messages can be anonymised; Firestore prints a one-click link in the backend log the first time) |
+| 5 | Privacy policy and data retention | Draft in `docs/PRIVACY.md` (needs your details and a review); reports purge job `npm run purge-reports` (90 days, schedule it per `docs/DEPLOY.md`) |
+| 6 | Audit what is stored about users' own location (should be nothing) | Done: no `expo-location`, no location permissions in `app.json`, no device coordinates stored. Only event venue coordinates picked by the creator are stored. Note: `events.createdBy` (the creator's uid) is readable by every signed-in user. It is an opaque id, not a name, but it links a person's events together. Consider moving it server-side later |
 | 7 | Group member ids visible to members | Accepted for now (opaque ids would be a bigger change) |
 
 ## 6. Secrets and access

@@ -1,4 +1,3 @@
-import * as ImageManipulator from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
@@ -10,27 +9,15 @@ import { defaultImage } from '@/data/categoryImages';
 import { CATEGORIES } from '@/data/categories';
 import { formatClock, WEEKDAYS } from '@/data/eventTime';
 import { currentUserId } from '@/services/currentUser';
+import { friendlyError } from '@/services/api';
 import { createEvent } from '@/services/eventService';
+import { compressToDataUri } from '@/services/imageUtil';
 import { useTheme } from '@/theme/ThemeProvider';
 import { EventCategory } from '@/types/models';
 
 const MINUTES = [0, 15, 30, 45];
 
 // Firestore documents cap at 1 MB and the rules allow ~300 KB of image text, so keep covers small.
-const MAX_IMAGE_CHARS = 250_000;
-
-async function compressToDataUri(uri: string): Promise<string | null> {
-  for (const [width, compress] of [[800, 0.6], [640, 0.5], [480, 0.4]] as const) {
-    const out = await ImageManipulator.manipulateAsync(uri, [{ resize: { width } }], {
-      compress,
-      format: ImageManipulator.SaveFormat.JPEG,
-      base64: true,
-    });
-    if (out.base64 && out.base64.length <= MAX_IMAGE_CHARS) return `data:image/jpeg;base64,${out.base64}`;
-  }
-  return null;
-}
-
 function Chip({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
   const theme = useTheme();
   return (
@@ -130,7 +117,7 @@ export default function CreateEventScreen() {
       router.replace('/map');
     } catch (e) {
       console.warn('createEvent failed', e);
-      setError('Could not save the event. Please try again.');
+      setError(friendlyError(e, 'Could not save the event. Please try again.'));
     } finally {
       setSaving(false);
     }

@@ -34,38 +34,30 @@ const goodEvent = (uid) => ({
   createdBy: uid, createdAt: Date.now(),
 });
 
+const seedEvent = (uid) => env.withSecurityRulesDisabled(async (c) => {
+  const ref = doc(collection(c.firestore(), 'events'));
+  await setDoc(ref, goodEvent(uid));
+  return ref.id;
+});
+
 // ---------- events ----------
 test('signed-out users cannot read events', () => assertFails(getDoc(doc(anon(), 'events/x'))));
-test('valid community event is accepted', () => assertSucceeds(addDoc(collection(as('alice'), 'events'), goodEvent('alice'))));
-test('event without public place is rejected', () => {
-  const e = goodEvent('alice'); delete e.publicPlace;
-  return assertFails(addDoc(collection(as('alice'), 'events'), e));
+test('clients cannot create events directly (the backend does)', async () => {
+  await assertFails(addDoc(collection(as('alice'), 'events'), goodEvent('alice')));
+  await assertFails(addDoc(collection(as('alice'), 'events'), { ...goodEvent('alice'), imageData: 'data:image/jpeg;base64,/9j/4AAQ' }));
+  await assertFails(setDoc(doc(as('alice'), 'events/mine'), goodEvent('alice')));
 });
-test('event with extra fields is rejected', () =>
-  assertFails(addDoc(collection(as('alice'), 'events'), { ...goodEvent('alice'), featured: true })));
-test('event impersonating another creator is rejected', () =>
-  assertFails(addDoc(collection(as('mallory'), 'events'), goodEvent('alice'))));
-test('event with out-of-range coordinates is rejected', () =>
-  assertFails(addDoc(collection(as('alice'), 'events'), { ...goodEvent('alice'), lat: 999 })));
-test('event with oversized image is rejected', () =>
-  assertFails(addDoc(collection(as('alice'), 'events'), { ...goodEvent('alice'), imageData: 'data:image/jpeg;base64,' + 'A'.repeat(300001) })));
-test('event image that is not a jpeg data URI is rejected', () =>
-  assertFails(addDoc(collection(as('alice'), 'events'), { ...goodEvent('alice'), imageData: '<script>alert(1)</script>' })));
-test('small jpeg data URI is accepted', () =>
-  assertSucceeds(addDoc(collection(as('alice'), 'events'), { ...goodEvent('alice'), imageData: 'data:image/jpeg;base64,/9j/4AAQ' })));
-test('event with a non-ISO time is rejected', () =>
-  assertFails(addDoc(collection(as('alice'), 'events'), { ...goodEvent('alice'), time: 'whenever' })));
 test('cannot delete a sourced (non-UGC) event even if createdBy matches', async () => {
   await env.withSecurityRulesDisabled((c) => setDoc(doc(c.firestore(), 'events/src1'), { ...goodEvent('alice'), isUgc: false }));
   await assertFails(deleteDoc(doc(as('alice'), 'events/src1')));
 });
 test('events cannot be updated', async () => {
-  const ref = await addDoc(collection(as('alice'), 'events'), goodEvent('alice'));
-  await assertFails(updateDoc(doc(as('alice'), 'events', ref.id), { name: 'Changed' }));
+  const id = await seedEvent('alice');
+  await assertFails(updateDoc(doc(as('alice'), 'events', id), { name: 'Changed' }));
 });
 test("cannot delete someone else's event", async () => {
-  const ref = await addDoc(collection(as('alice'), 'events'), goodEvent('alice'));
-  await assertFails(deleteDoc(doc(as('mallory'), 'events', ref.id)));
+  const id = await seedEvent('alice');
+  await assertFails(deleteDoc(doc(as('mallory'), 'events', id)));
 });
 
 // ---------- interests / stats ----------
@@ -92,18 +84,12 @@ test('can list only my own interests', async () => {
 });
 
 // ---------- groups ----------
-test('create group as sole member', () =>
-  assertSucceeds(addDoc(collection(as('alice'), 'groups'), {
-    eventId: 'e1', eventName: 'X', memberIds: ['alice'], memberCount: 1, maxMembers: 5, excludedUserIds: [], createdAt: Date.now(),
-  })));
-test('create group with extra field is rejected', () =>
-  assertFails(addDoc(collection(as('alice'), 'groups'), {
-    eventId: 'e1', eventName: 'X', memberIds: ['alice'], memberCount: 1, maxMembers: 5, excludedUserIds: [], createdAt: Date.now(), admin: 'alice',
-  })));
-test('create group with size 50 is rejected', () =>
-  assertFails(addDoc(collection(as('alice'), 'groups'), {
-    eventId: 'e1', eventName: 'X', memberIds: ['alice'], memberCount: 1, maxMembers: 50, excludedUserIds: [], createdAt: Date.now(),
-  })));
+test('clients cannot create groups directly (the backend does)', async () => {
+  const g = { eventId: 'e1', eventName: 'X', memberIds: ['alice'], memberCount: 1, maxMembers: 5, excludedUserIds: [], createdAt: Date.now() };
+  await assertFails(addDoc(collection(as('alice'), 'groups'), g));
+  await assertFails(addDoc(collection(as('alice'), 'groups'), { ...g, maxMembers: 50 }));
+  await assertFails(setDoc(doc(as('alice'), 'groups/mine'), g));
+});
 test('join works', () =>
   assertSucceeds(updateDoc(doc(as('dave'), 'groups/g1'), { memberIds: ['alice', 'bob', 'carol', 'dave'], memberCount: 4 })));
 test('banned user cannot join', () =>
@@ -189,8 +175,8 @@ test('unknown collections are denied', async () => {
 
 // ---------- positive tests added after the first emulator run (things users must still be able to do) ----------
 test('creator can delete their own community event', async () => {
-  const ref = await addDoc(collection(as('alice'), 'events'), goodEvent('alice'));
-  await assertSucceeds(deleteDoc(doc(as('alice'), 'events', ref.id)));
+  const id = await seedEvent('alice');
+  await assertSucceeds(deleteDoc(doc(as('alice'), 'events', id)));
 });
 test('un-toggling interest (delete interest doc + stat -1 in one commit) works', async () => {
   const db = as('bob'); const b = writeBatch(db);
@@ -226,16 +212,15 @@ async function appToggleInterest(db, eventId, uid) {
     return true;
   });
 }
-test('APP REPLAY: create event, then toggle interest on the brand-new event (stats doc does not exist yet)', async () => {
+test('APP REPLAY: backend-created event (interest + stat 1 already there): creator can un-toggle and re-toggle', async () => {
+  const id = await seedEvent('alice');
+  await env.withSecurityRulesDisabled(async (c) => {
+    await setDoc(doc(c.firestore(), `interests/${id}_alice`), { eventId: id, userId: 'alice' });
+    await setDoc(doc(c.firestore(), `eventStats/${id}`), { interestCount: 1 });
+  });
   const db = as('alice');
-  const ref = await assertSucceeds(addDoc(collection(db, 'events'), goodEvent('alice')));
-  await assertSucceeds(appToggleInterest(db, ref.id, 'alice'));
-  await assertSucceeds(appToggleInterest(db, ref.id, 'alice')); // and back off again
-});
-test('APP REPLAY: weekly event with schedule and a cover photo', async () => {
-  const db = as('alice');
-  const e = { ...goodEvent('alice'), schedule: { weekday: 3, hour: 18, minute: 30 }, imageData: 'data:image/jpeg;base64,' + 'A'.repeat(200000) };
-  await assertSucceeds(addDoc(collection(db, 'events'), e));
+  await assertSucceeds(appToggleInterest(db, id, 'alice')); // off
+  await assertSucceeds(appToggleInterest(db, id, 'alice')); // on again
 });
 test('APP REPLAY: toggle interest on a built-in event that has no stats doc yet', () =>
   assertSucceeds(appToggleInterest(as('dave'), 'e7', 'dave')));

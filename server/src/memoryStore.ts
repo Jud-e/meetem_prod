@@ -1,4 +1,4 @@
-import { ClaimResult, FileReportInput, FileReportResult, GroupRecord, NewMessage, ProfileRecord, Store } from './store.js';
+import { EventInfo, NewEvent, NewGroup, ClaimResult, FileReportInput, FileReportResult, GroupRecord, NewMessage, ProfileRecord, Store } from './store.js';
 
 type UsernameDoc = { ownerId: string; heldUntil?: number; previousOwnerId?: string };
 
@@ -10,6 +10,10 @@ export class MemoryStore implements Store {
   usernames = new Map<string, UsernameDoc>();
   tallies = new Map<string, string[]>();
   reports: FileReportInput[] = [];
+  events: { id: string; createdBy?: string; createdAt?: number; name?: string; isUgc?: boolean; data?: NewEvent }[] = [];
+  interests: { eventId: string; userId: string }[] = [];
+  stats = new Map<string, number>();
+  blocks = new Map<string, string[]>();
   private seq = 0;
 
   async getProfile(uid: string) {
@@ -69,5 +73,50 @@ export class MemoryStore implements Store {
     g.memberIds = g.memberIds.filter((m) => m !== uid);
     if (!g.excludedUserIds.includes(uid)) g.excludedUserIds.push(uid);
     return true;
+  }
+
+  async deleteUserData(uid: string, now: number, holdMs: number): Promise<void> {
+    const name = this.profiles.get(uid)?.username;
+    if (name) this.usernames.set(name, { ownerId: uid, heldUntil: now + holdMs, previousOwnerId: uid });
+    this.profiles.delete(uid);
+    this.blocks.delete(uid);
+    for (const g of this.groups.values()) g.memberIds = g.memberIds.filter((m) => m !== uid);
+    for (const i of this.interests.filter((x) => x.userId === uid)) {
+      this.stats.set(i.eventId, Math.max(0, (this.stats.get(i.eventId) ?? 0) - 1));
+    }
+    this.interests = this.interests.filter((x) => x.userId !== uid);
+    this.events = this.events.filter((e) => e.createdBy !== uid);
+    for (const m of this.messages) {
+      if (m.message.senderId === uid) {
+        m.message = { senderId: 'deleted', senderName: 'Deleted user', text: '[deleted]', sentAt: m.message.sentAt };
+      }
+    }
+  }
+
+  async purgeReportsBefore(cutoff: number): Promise<number> {
+    const before = this.reports.length;
+    this.reports = this.reports.filter((r) => r.now >= cutoff);
+    return before - this.reports.length;
+  }
+
+  async createEvent(e: NewEvent): Promise<string> {
+    const id = `ev${++this.seq}`;
+    this.events.push({ id, createdBy: e.createdBy, createdAt: e.createdAt, name: e.name, isUgc: true, data: e });
+    this.interests.push({ eventId: id, userId: e.createdBy });
+    this.stats.set(id, 1);
+    return id;
+  }
+  async countEventsCreatedSince(uid: string, since: number): Promise<number> {
+    return this.events.filter((e) => e.createdBy === uid && (e.createdAt ?? 0) >= since).length;
+  }
+  async getEventInfo(eventId: string): Promise<EventInfo | null> {
+    const e = this.events.find((x) => x.id === eventId);
+    if (!e) return null;
+    return { id: e.id, name: e.name ?? '', isUgc: e.isUgc ?? false, interestCount: this.stats.get(e.id) ?? 0 };
+  }
+  async createGroup(g: NewGroup): Promise<string> {
+    const id = `grp${++this.seq}`;
+    this.groups.set(id, { id, memberIds: [g.creatorId], excludedUserIds: [], eventId: g.eventId, eventName: g.eventName, maxMembers: g.maxMembers });
+    return id;
   }
 }

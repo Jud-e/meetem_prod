@@ -35,9 +35,11 @@ type Props = {
   onCancel: () => void;
   /** Draw over the current screen instead of in a native Modal (use inside screens that are themselves modals). */
   inline?: boolean;
+  /** Remember that the tips were seen so the join/create gate stops showing. Pass false when just re-reading them. Default true. */
+  remember?: boolean;
 };
 
-export function SafetyTipsModal({ visible, onConfirm, onCancel, inline }: Props) {
+export function SafetyTipsModal({ visible, onConfirm, onCancel, inline, remember = true }: Props) {
   const theme = useTheme();
   const body = (
       <View style={[styles.root, inline && styles.inline]}>
@@ -61,7 +63,7 @@ export function SafetyTipsModal({ visible, onConfirm, onCancel, inline }: Props)
             <PrimaryButton
               label="I understand"
               onPress={async () => {
-                await acknowledge();
+                if (remember) await acknowledge();
                 onConfirm();
               }}
             />

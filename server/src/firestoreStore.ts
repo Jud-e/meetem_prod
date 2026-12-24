@@ -1,5 +1,5 @@
 import { FieldValue, Firestore } from 'firebase-admin/firestore';
-import { ClaimResult, FileReportInput, FileReportResult, GroupRecord, NewMessage, ProfileRecord, Store } from './store.js';
+import { EventInfo, NewEvent, NewGroup, ClaimResult, FileReportInput, FileReportResult, GroupRecord, NewMessage, ProfileRecord, Store } from './store.js';
 
 /**
  * Firestore-backed store (admin credentials, so Firestore security rules do not apply here).
@@ -31,6 +31,7 @@ export class FirestoreStore implements Store {
       senderName: m.senderName,
       text: m.text,
       sentAt: m.sentAt,
+      ...(m.imageData ? { imageData: m.imageData } : {}),
     });
     return ref.id;
   }
@@ -106,5 +107,110 @@ export class FirestoreStore implements Store {
       });
       return true;
     });
+  }
+
+  async deleteUserData(uid: string, now: number, holdMs: number): Promise<void> {
+    const db = this.db;
+
+    // 1. Hold the username so it can't be grabbed instantly, then remove the profile and blocks.
+    const profile = await db.doc(`users/${uid}`).get();
+    const name = profile.get('username') as string | undefined;
+    if (name) await db.doc(`usernames/${name}`).set({ ownerId: uid, heldUntil: now + holdMs, previousOwnerId: uid });
+    await db.recursiveDelete(db.doc(`users/${uid}`)); // includes users/{uid}/blocks
+
+    // 2. Leave every group (keeps any ban list entries: a deleted account can't be "unbanned" into a group).
+    const groups = await db.collection('groups').where('memberIds', 'array-contains', uid).get();
+    for (const g of groups.docs) {
+      await g.ref.update({ memberIds: FieldValue.arrayRemove(uid), memberCount: FieldValue.increment(-1) });
+    }
+
+    // 3. Remove interests and take them back out of the per-event tally (never below zero).
+    const interests = await db.collection('interests').where('userId', '==', uid).get();
+    for (const i of interests.docs) {
+      const eventId = (i.get('eventId') as string | undefined) ?? i.id.slice(0, -(uid.length + 1));
+      await db.runTransaction(async (tx) => {
+        const statsRef = db.doc(`eventStats/${eventId}`);
+        const st = await tx.get(statsRef);
+        if (st.exists) tx.set(statsRef, { interestCount: Math.max(0, ((st.get('interestCount') as number) ?? 0) - 1) });
+        tx.delete(i.ref);
+      });
+    }
+
+    // 4. Delete events they created (only user-created events carry createdBy).
+    const events = await db.collection('events').where('createdBy', '==', uid).get();
+    for (const e of events.docs) await e.ref.delete();
+
+    // 5. Anonymise their chat messages. Needs a collection-group index on messages.senderId (see docs/SECURITY.md);
+    //    without it Firestore throws with a link to create it. We log and continue so the rest still completes.
+    try {
+      const msgs = await db.collectionGroup('messages').where('senderId', '==', uid).get();
+      for (let i = 0; i < msgs.docs.length; i += 400) {
+        const batch = db.batch();
+        for (const m of msgs.docs.slice(i, i + 400)) {
+          batch.update(m.ref, {
+            senderId: 'deleted',
+            senderName: 'Deleted user',
+            text: '[deleted]',
+            imageData: FieldValue.delete(),
+          });
+        }
+        await batch.commit();
+      }
+    } catch (e) {
+      console.error('deleteUserData: could not anonymise messages (missing collection-group index?)', e);
+    }
+  }
+
+  async purgeReportsBefore(cutoff: number): Promise<number> {
+    let removed = 0;
+    for (;;) {
+      const snap = await this.db.collection('reports').where('createdAt', '<', cutoff).limit(400).get();
+      if (snap.empty) return removed;
+      const batch = this.db.batch();
+      snap.docs.forEach((d) => batch.delete(d.ref));
+      await batch.commit();
+      removed += snap.size;
+    }
+  }
+
+  async createEvent(e: NewEvent): Promise<string> {
+    const db = this.db;
+    const ref = db.collection('events').doc();
+    const batch = db.batch();
+    batch.set(ref, { ...e, interestCount: 0, isUgc: true });
+    batch.set(db.doc(`interests/${ref.id}_${e.createdBy}`), { eventId: ref.id, userId: e.createdBy });
+    batch.set(db.doc(`eventStats/${ref.id}`), { interestCount: 1 });
+    await batch.commit();
+    return ref.id;
+  }
+
+  async countEventsCreatedSince(uid: string, since: number): Promise<number> {
+    // Single-field query (no composite index needed); a person's events are few, so filter in memory.
+    const snap = await this.db.collection('events').where('createdBy', '==', uid).get();
+    return snap.docs.filter((d) => ((d.get('createdAt') as number) ?? 0) >= since).length;
+  }
+
+  async getEventInfo(eventId: string): Promise<EventInfo | null> {
+    const [ev, stats] = await Promise.all([this.db.doc(`events/${eventId}`).get(), this.db.doc(`eventStats/${eventId}`).get()]);
+    if (!ev.exists) return null;
+    return {
+      id: ev.id,
+      name: (ev.get('name') as string) ?? '',
+      isUgc: ev.get('isUgc') === true,
+      interestCount: (stats.get('interestCount') as number | undefined) ?? 0,
+    };
+  }
+
+  async createGroup(g: NewGroup): Promise<string> {
+    const ref = await this.db.collection('groups').add({
+      eventId: g.eventId,
+      eventName: g.eventName,
+      memberIds: [g.creatorId],
+      memberCount: 1,
+      maxMembers: g.maxMembers,
+      excludedUserIds: [],
+      createdAt: g.now,
+    });
+    return ref.id;
   }
 }

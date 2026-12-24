@@ -33,10 +33,13 @@ export function subscribeToMessages(groupId: string, callback: (messages: ChatMe
  * Sends a message through the MeetEm server. The server checks you're a member, rate-limits, and fills in
  * your username and the time itself, so none of those can be faked from the app.
  */
-export async function sendMessage(groupId: string, text: string): Promise<void> {
+export async function sendMessage(groupId: string, text: string, imageData?: string): Promise<void> {
   const trimmed = text.trim();
-  if (!trimmed) return;
-  await apiFetch(`/groups/${encodeURIComponent(groupId)}/messages`, { method: 'POST', body: { text: trimmed } });
+  if (!trimmed && !imageData) return;
+  await apiFetch(`/groups/${encodeURIComponent(groupId)}/messages`, {
+    method: 'POST',
+    body: imageData ? { text: trimmed, imageData } : { text: trimmed },
+  });
 }
 
 /** Live-subscribes to just the newest message in a group (null if the chat is empty). */

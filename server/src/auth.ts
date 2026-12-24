@@ -8,6 +8,8 @@ export interface AuthProvider {
   verifyAppCheck(token: string): Promise<boolean>;
   /** Account creation time in ms since epoch (0 if unknown). */
   accountCreatedAt(uid: string): Promise<number>;
+  /** Deletes the Firebase Auth account (also invalidates their sessions). */
+  deleteUser(uid: string): Promise<void>;
 }
 
 export const firebaseAuthProvider: AuthProvider = {
@@ -31,5 +33,9 @@ export const firebaseAuthProvider: AuthProvider = {
     const user = await getAuth().getUser(uid);
     const t = Date.parse(user.metadata.creationTime);
     return Number.isFinite(t) ? t : 0;
+  },
+  async deleteUser(uid) {
+    await getAuth().deleteUser(uid);
+    await getAuth().revokeRefreshTokens(uid).catch(() => {}); // best effort; the account is already gone
   },
 };

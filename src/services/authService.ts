@@ -1,5 +1,5 @@
-import { createUserWithEmailAndPassword, signInWithEmailAndPassword, updateProfile } from 'firebase/auth';
-import { apiFetch } from './api';
+import { createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, updateProfile } from 'firebase/auth';
+import { ApiError, apiFetch } from './api';
 import { auth } from './firebase';
 
 /** Turns Firebase auth error codes into messages a person can act on. */
@@ -54,4 +54,27 @@ export async function setUsername(username: string): Promise<string> {
   });
   await updateProfile(user, { displayName: res.username });
   return res.username;
+}
+
+export type UsernameAvailability = { available: boolean; error?: string };
+
+/** Asks the server whether `name` is free for you (your own current name counts as available). */
+export async function checkUsernameAvailable(name: string): Promise<UsernameAvailability> {
+  try {
+    const res = await apiFetch<{ available: boolean }>(`/username/available?name=${encodeURIComponent(name)}`);
+    return { available: res.available };
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 400) return { available: false, error: e.message };
+    throw e;
+  }
+}
+
+/** Permanently deletes the account and its data on the server, then clears the local session. */
+export async function deleteAccount(): Promise<void> {
+  await apiFetch('/account/delete', { method: 'POST', body: { confirm: 'DELETE' } });
+  try {
+    if (auth) await signOut(auth); // the login no longer exists server-side; this just clears local state
+  } catch {
+    // ignore: nothing left to sign out of
+  }
 }

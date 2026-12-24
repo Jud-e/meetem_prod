@@ -1,11 +1,11 @@
-import { Router } from 'express';
+import express, { Router } from 'express';
 import { z } from 'zod';
 import { Config } from '../config.js';
 import { perUser } from '../middleware/limits.js';
 import { Store } from '../store.js';
-import { MESSAGE_MAX } from '../validation.js';
+import { IMAGE_BODY_LIMIT, isValidJpegDataUri, MESSAGE_MAX } from '../validation.js';
 
-const body = z.object({ text: z.string() }).strict();
+const body = z.object({ text: z.string().optional(), imageData: z.string().optional() }).strict();
 
 export function messagesRouter(store: Store, config: Config): Router {
   const r = Router();
@@ -13,12 +13,29 @@ export function messagesRouter(store: Store, config: Config): Router {
   const burst = perUser(10_000, 5, 'You are sending messages too fast.');
   const sustained = perUser(60_000, 40, 'Message limit reached. Try again in a minute.');
 
-  r.post('/groups/:groupId/messages', burst, sustained, async (req, res) => {
+  // Photos are heavier to store and send to everyone, so they get their own tighter limit.
+  const photoLimit = perUser(60_000, 3, 'Photo limit reached. Try again in a minute.');
+
+  r.post('/groups/:groupId/messages', burst, sustained, express.json({ limit: IMAGE_BODY_LIMIT }), async (req, res) => {
     const parsed = body.safeParse(req.body);
     if (!parsed.success) return void res.status(400).json({ error: 'Invalid message.' });
-    const text = parsed.data.text.trim();
-    if (text.length === 0 || text.length > MESSAGE_MAX) {
-      return void res.status(400).json({ error: `Messages must be 1-${MESSAGE_MAX} characters.` });
+    const text = (parsed.data.text ?? '').trim();
+    const imageData = parsed.data.imageData;
+    if (text.length > MESSAGE_MAX) {
+      return void res.status(400).json({ error: `Messages can be at most ${MESSAGE_MAX} characters.` });
+    }
+    if (imageData !== undefined && !isValidJpegDataUri(imageData)) {
+      return void res.status(400).json({ error: 'That photo could not be sent.' });
+    }
+    if (text.length === 0 && imageData === undefined) {
+      return void res.status(400).json({ error: 'Write a message or add a photo.' });
+    }
+    if (imageData !== undefined) {
+      const blocked = await new Promise<boolean>((resolve) => {
+        photoLimit(req, res, (err?: unknown) => resolve(!!err));
+        res.once('finish', () => resolve(true));
+      });
+      if (blocked || res.headersSent) return;
     }
 
     const uid = req.uid!;
@@ -38,6 +55,7 @@ export function messagesRouter(store: Store, config: Config): Router {
       senderName: profile.username,
       text,
       sentAt: config.now(),
+      ...(imageData ? { imageData } : {}),
     });
     res.status(201).json({ id });
   });

@@ -24,6 +24,7 @@ import { useEvents, useMyInterests } from '@/hooks/useEvents';
 import { currentUserId } from '@/services/currentUser';
 import { toggleInterest } from '@/services/eventService';
 import { canCreateGroup, INTEREST_THRESHOLD } from '@/services/groupEligibility';
+import { friendlyError } from '@/services/api';
 import { createGroup, joinGroup, subscribeToGroupsForEvent } from '@/services/groupService';
 import { useTheme } from '@/theme/ThemeProvider';
 import { Group, GROUP_CAPACITY, GROUP_MIN_SIZE, groupLimit } from '@/types/models';
@@ -162,11 +163,11 @@ export default function EventDetailScreen() {
   async function doCreate() {
     setPendingGroupId('create');
     try {
-      const groupId = await createGroup(ev.id, ev.name, uid, groupSize);
+      const groupId = await createGroup(ev.id, ev.name, groupSize);
       if (groupId) router.push({ pathname: '/group/[id]', params: { id: groupId } });
     } catch (e) {
       console.warn('createGroup failed', e);
-      Alert.alert("Couldn't create the group", 'Something went wrong. Please try again.');
+      Alert.alert("Couldn't create the group", friendlyError(e, 'Something went wrong. Please try again.'));
     } finally {
       setPendingGroupId(null);
     }

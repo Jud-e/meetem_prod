@@ -1,4 +1,4 @@
-import { Camera, CameraRef, GeoJSONSource, Layer, Map } from '@maplibre/maplibre-react-native';
+import { Camera, CameraRef, GeoJSONSource, GeoJSONSourceRef, Layer, Map } from '@maplibre/maplibre-react-native';
 import { useRouter } from 'expo-router';
 import { useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
@@ -29,6 +29,7 @@ export default function MapScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const cameraRef = useRef<CameraRef>(null);
+  const sourceRef = useRef<GeoJSONSourceRef>(null);
   const events = useEvents();
   const [filter, setFilter] = useState<EventFilter>('all');
   const [category, setCategory] = useState<EventCategory | null>(null);
@@ -105,7 +106,7 @@ export default function MapScreen() {
           if (placing) {
             const [lng, lat] = e.nativeEvent.lngLat;
             setPlacing(false);
-            router.push({ pathname: '/create_event', params: { lat: String(lat), lng: String(lng) } });
+            router.push({ pathname: '/create-event', params: { lat: String(lat), lng: String(lng) } });
             return;
           }
           setSelectedId(null);
@@ -113,26 +114,74 @@ export default function MapScreen() {
       >
         <Camera ref={cameraRef} initialViewState={INITIAL_VIEW} />
         <GeoJSONSource
+          ref={sourceRef}
           id="events"
           data={geoJson}
+          // Group nearby pins into one numbered bubble. Above zoom 12 every pin is shown on its own
+          // (selecting an event flies to 12.5, so the chosen pin is always individual).
+          cluster
+          clusterRadius={45}
+          clusterMaxZoom={12}
           onPress={(e) => {
             // Stop the tap from also reaching the Map's onPress (which clears the selection).
             e.stopPropagation();
-            const id = e.nativeEvent.features[0]?.properties?.id as string | undefined;
+            const feature = e.nativeEvent.features[0];
+            if (feature?.properties?.cluster) {
+              // Tapping a bubble zooms in just far enough to split it.
+              const clusterId = feature.properties.cluster_id as number;
+              const coords = (feature.geometry as GeoJSON.Point).coordinates as [number, number];
+              sourceRef.current
+                ?.getClusterExpansionZoom(clusterId)
+                .then((zoom) => cameraRef.current?.flyTo({ center: coords, zoom: Math.min(zoom + 0.5, 14), duration: 500 }))
+                .catch(() => cameraRef.current?.flyTo({ center: coords, zoom: 12.5, duration: 500 }));
+              return;
+            }
+            const id = feature?.properties?.id as string | undefined;
             const event = visible.find((ev) => ev.id === id);
             if (event) select(event);
           }}
         >
           <Layer
+            id="event-clusters"
+            type="circle"
+            filter={['has', 'point_count']}
+            paint={{
+              'circle-color': '#0F172A',
+              'circle-opacity': 0.88,
+              'circle-radius': ['step', ['get', 'point_count'], 16, 5, 20, 15, 25] as never,
+              'circle-stroke-color': '#FFFFFF',
+              'circle-stroke-width': 3,
+            }}
+          />
+          <Layer
+            id="event-cluster-count"
+            type="symbol"
+            filter={['has', 'point_count']}
+            // Numbers are a separate layer on purpose: if the font name doesn't match the map style's glyph set,
+            // only the numbers go missing; the bubbles still work.
+            layout={{
+              'text-field': ['to-string', ['get', 'point_count']] as never,
+              'text-font': ['Noto Sans Bold'] as never,
+              'text-size': 13,
+              'text-allow-overlap': true,
+              'text-ignore-placement': true,
+            }}
+            paint={{ 'text-color': '#FFFFFF' }}
+          />
+          <Layer
             id="event-pins"
             type="circle"
+            filter={['!', ['has', 'point_count']]}
+            // Draw the selected pin on top of any neighbours it overlaps.
+            layout={{ 'circle-sort-key': ['case', isSelected, 1, 0] as never }}
             paint={{
-              // Idle: blue (featured) or orange (community). Selected: the category colour,
-              // ringed in blue or orange, and a little bigger.
-              'circle-radius': ['case', isSelected, 15, 11] as never,
+              // One circle that restyles itself. Idle: blue (featured) or orange (community) with a white
+              // edge. Selected: category colour with a blue or orange edge. Same edge width in both states
+              // so the selected pin still reads as a single circle, not a circle inside a ring.
+              'circle-radius': ['case', isSelected, 13, 11] as never,
               'circle-color': ['case', isSelected, CATEGORY_COLOR_EXPRESSION, kindColor] as never,
               'circle-stroke-color': ['case', isSelected, kindColor, '#FFFFFF'] as never,
-              'circle-stroke-width': ['case', isSelected, 5, 3] as never,
+              'circle-stroke-width': 3,
             }}
           />
         </GeoJSONSource>

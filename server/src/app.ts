@@ -4,6 +4,8 @@ import { AuthProvider } from './auth.js';
 import { Config } from './config.js';
 import { authenticate } from './middleware/authenticate.js';
 import { perIp } from './middleware/limits.js';
+import { accountRouter } from './routes/account.js';
+import { eventsRouter } from './routes/events.js';
 import { messagesRouter } from './routes/messages.js';
 import { reportsRouter } from './routes/reports.js';
 import { usernamesRouter } from './routes/usernames.js';
@@ -16,7 +18,12 @@ export function createApp({ store, auth, config, trustProxy = 0 }: Deps) {
   app.disable('x-powered-by');
   if (trustProxy) app.set('trust proxy', trustProxy); // needed behind a host's load balancer, or every user shares one IP
   app.use(helmet());
-  app.use(express.json({ limit: '10kb' }));
+  // Small body limit everywhere, except the chat-message and create-event routes, which parse its own larger body AFTER
+  // authentication and rate limiting (so anonymous callers can't make the server buffer big uploads).
+  const smallJson = express.json({ limit: '10kb' });
+  app.use((req, res, next) =>
+    req.method === 'POST' && /^\/v1\/(groups\/[^/]+\/messages|events)\/?$/.test(req.path) ? next() : smallJson(req, res, next),
+  );
 
   app.get('/health', (_req, res) => void res.json({ ok: true }));
 
@@ -24,8 +31,10 @@ export function createApp({ store, auth, config, trustProxy = 0 }: Deps) {
   api.use(perIp(60_000, 300));
   api.use(authenticate(auth, config));
   api.use(messagesRouter(store, config));
+  api.use(eventsRouter(store, config));
   api.use(usernamesRouter(store, config));
   api.use(reportsRouter(store, auth, config));
+  api.use(accountRouter(store, auth, config));
   app.use('/v1', api);
 
   app.use((_req, res) => void res.status(404).json({ error: 'Not found.' }));

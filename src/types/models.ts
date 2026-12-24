@@ -41,6 +41,7 @@ export type ChatMessage = {
   id: string;
   senderId: string;
   senderName: string;
-  text: string;
+  text: string; // may be empty for a photo-only message
+  imageData?: string; // data:image/jpeg;base64,… (chat photo)
   sentAt: number; // epoch millis
 };
