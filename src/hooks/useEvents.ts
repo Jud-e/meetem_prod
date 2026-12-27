@@ -45,7 +45,9 @@ export function useEvents(): EventItem[] {
     const byId = new Map<string, EventItem>();
     mockEvents.forEach((e) => byId.set(e.id, e));
     remote.forEach((e) => byId.set(e.id, e));
-    return [...byId.values()].map((e) => ({ ...e, interestCount: (e.interestCount ?? 0) + (stats[e.id] ?? 0) }));
+    return [...byId.values()]
+  .filter((e) => !e.hidden && !e.cancelled)
+  .map((e) => ({ ...e, interestCount: (e.interestCount ?? 0) + (stats[e.id] ?? 0) }));
   }, [remote, stats]);
 }
 
