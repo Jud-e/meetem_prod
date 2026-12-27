@@ -54,7 +54,10 @@ export function reportsRouter(store: Store, auth: AuthProvider, config: Config):
     });
 
     let removed = false;
-    if (result.reportCount >= REMOVAL_THRESHOLD) removed = await store.removeMember(groupId, reportedUserId);
+    if (result.reportCount >= REMOVAL_THRESHOLD) {
+      removed = await store.removeMember(groupId, reportedUserId);
+      if (removed) await store.addStrike(reportedUserId); // a removal counts against their host standing
+    }
     res.status(result.alreadyReported ? 200 : 201).json({ alreadyReported: result.alreadyReported, removed });
   });
   return r;

@@ -1,18 +1,15 @@
+import { Ionicons } from '@expo/vector-icons';
 import { Camera, CameraRef, GeoJSONSource, GeoJSONSourceRef, Layer, Map } from '@maplibre/maplibre-react-native';
 import { useRouter } from 'expo-router';
 import { useMemo, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View, Keyboard } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BottomNav } from '@/components/map/BottomNav';
 import { EventCarousel } from '@/components/map/EventCarousel';
-import { CategoryChips } from '@/components/map/CategoryChips';
-import { FilterChips } from '@/components/map/FilterChips';
-import { GlassSurface } from '@/components/map/GlassSurface';
-import { SearchBar, SearchResults } from '@/components/map/SearchBar';
-import { CATEGORY_COLOR_EXPRESSION, categoryMeta, COMMUNITY_COLOR, FEATURED_COLOR } from '@/data/categories';
+import { CATEGORIES, CATEGORY_COLOR_EXPRESSION, categoryMeta, COMMUNITY_COLOR, FEATURED_COLOR } from '@/data/categories';
 import { EventFilter, FILTERS, matchesCategory, matchesFilter } from '@/data/eventFilters';
 import { useEvents } from '@/hooks/useEvents';
-import { useTheme } from '@/theme/ThemeProvider';
+import { Chip, useMeetEmColors } from '@/components/MeetEmUI';
 import { EventCategory, EventItem } from '@/types/models';
 
 // Free, keyless vector tiles (OpenStreetMap data); attribution is added by the style.
@@ -25,7 +22,7 @@ const INITIAL_VIEW = { center: [-123.0, 49.24] as [number, number], zoom: 9.5 };
 const CAMERA_BOTTOM_PADDING = 400;
 
 export default function MapScreen() {
-  const theme = useTheme();
+  const c = useMeetEmColors();
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const cameraRef = useRef<CameraRef>(null);
@@ -97,6 +94,8 @@ export default function MapScreen() {
     setFilter('all');
     setCategory(null);
     setSearch('');
+    setPlacing(false);
+    Keyboard.dismiss();
     select(event);
   }
 
@@ -146,7 +145,7 @@ export default function MapScreen() {
             type="circle"
             filter={['has', 'point_count']}
             paint={{
-              'circle-color': '#0F172A',
+              'circle-color': c.primary,
               'circle-opacity': 0.88,
               'circle-radius': ['step', ['get', 'point_count'], 16, 5, 20, 15, 25] as never,
               'circle-stroke-color': '#FFFFFF',
@@ -187,32 +186,82 @@ export default function MapScreen() {
         </GeoJSONSource>
       </Map>
 
+
       <SafeAreaView edges={['top']} style={styles.top} pointerEvents="box-none">
         <View style={styles.searchRow}>
-          <SearchBar value={search} onChange={setSearch} />
-          <Pressable onPress={() => setPlacing((p) => !p)} accessibilityLabel="Add an event">
-            <GlassSurface tint={placing ? theme.primary : undefined} style={styles.addButton}>
-              <Text style={{ fontSize: 22, color: placing ? '#FFFFFF' : theme.text, fontWeight: '600' }}>
-                {placing ? '✕' : '+'}
-              </Text>
-            </GlassSurface>
+          <View style={[styles.searchBox, { backgroundColor: c.surface, borderColor: c.border }]}>
+            <Ionicons name="search-outline" size={21} color={c.accent} />
+            <TextInput
+              accessibilityLabel="Search events"
+              placeholder="Search events nearby"
+              placeholderTextColor={c.muted}
+              value={search}
+              onChangeText={setSearch}
+              autoCorrect={false}
+              returnKeyType="search"
+              onSubmitEditing={() => { const result = results[0]; if (results.length === 1 && result) pickSearchResult(result); else Keyboard.dismiss(); }}
+              style={[styles.searchInput, { color: c.text }]}
+            />
+            {!!search && <Pressable accessibilityRole="button" accessibilityLabel="Clear search"
+              onPress={() => setSearch('')} hitSlop={8}>
+              <Ionicons name="close-circle" size={21} color={c.muted} />
+            </Pressable>}
+          </View>
+          <Pressable accessibilityRole="button"
+            accessibilityLabel={placing ? 'Cancel event placement' : 'Add an event'}
+            accessibilityState={{ selected: placing }}
+            onPress={() => { setPlacing(p => !p); setSearch(''); Keyboard.dismiss(); }}
+            style={({ pressed }) => [styles.addButton, { backgroundColor: c.primary }, pressed && { opacity: 0.75 }]}>
+            <Ionicons name={placing ? 'close' : 'add'} size={27} color={c.onPrimary} />
           </Pressable>
         </View>
+
         {searching ? (
-          <SearchResults results={results} onPick={pickSearchResult} />
+          <View style={[styles.results, { backgroundColor: c.surface, borderColor: c.border }]}>
+            <ScrollView keyboardShouldPersistTaps="handled" style={{ maxHeight: 280 }}>
+              {results.length === 0 ? <Text style={[styles.noResults, { color: c.muted }]}>No matching events</Text> :
+                results.map(event => <Pressable key={event.id}
+                  accessibilityRole="button" onPress={() => pickSearchResult(event)}
+                  style={({ pressed }) => [styles.resultRow, { borderBottomColor: c.border },
+                    pressed && { backgroundColor: c.pressed }]}>
+                  <View style={[styles.resultIcon, { backgroundColor: c.soft }]}>
+                    <Ionicons name="location-outline" size={20} color={c.accent} />
+                  </View>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text numberOfLines={1} style={{ color: c.text, fontWeight: '700', fontSize: 15 }}>{event.name}</Text>
+                    <Text numberOfLines={1} style={{ color: c.muted, fontSize: 12, marginTop: 3 }}>
+                      {event.venue || categoryMeta(event.category).label}
+                    </Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={17} color={c.muted} />
+                </Pressable>)}
+            </ScrollView>
+          </View>
         ) : (
           <>
-            <FilterChips active={filter} counts={counts} onChange={changeFilter} />
-            <CategoryChips active={category} onChange={changeCategory} />
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled"
+              contentContainerStyle={styles.chipRow}>
+              {FILTERS.map(item => {
+                const label = 'label' in item && typeof item.label === 'string'
+                  ? item.label : String(item.key).replace(/[-_]/g, ' ').replace(/^./, ch => ch.toUpperCase());
+                return <Chip key={item.key} label={`${label} · ${counts[item.key]}`}
+                  selected={filter === item.key} onPress={() => changeFilter(item.key)} />;
+              })}
+            </ScrollView>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled"
+              contentContainerStyle={styles.chipRow}>
+              <Chip label="All topics" selected={category === null} onPress={() => changeCategory(null)} />
+              {CATEGORIES.map(item => <Chip key={item.key} label={item.label}
+                selected={category === item.key}
+                onPress={() => changeCategory(category === item.key ? null : item.key)} />)}
+            </ScrollView>
           </>
         )}
-        {placing ? (
-          <GlassSurface style={styles.banner}>
-            <Text style={{ color: theme.text, fontWeight: '600', textAlign: 'center' }}>
-              Tap the map where your event will happen
-            </Text>
-          </GlassSurface>
-        ) : null}
+
+        {placing && <View style={[styles.banner, { backgroundColor: c.surface, borderColor: c.border }]}>
+          <Ionicons name="location" size={23} color={c.accent} />
+          <Text style={{ color: c.text, fontWeight: '700', flex: 1, fontSize: 14 }}>Tap the map where your event will happen</Text>
+        </View>}
       </SafeAreaView>
 
       <View style={[styles.bottom, { paddingBottom: Math.max(insets.bottom, 12) }]} pointerEvents="box-none">
@@ -228,10 +277,18 @@ export default function MapScreen() {
   );
 }
 
+
 const styles = StyleSheet.create({
-  top: { position: 'absolute', top: 0, left: 0, right: 0, paddingTop: 8, gap: 10 },
-  searchRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, paddingHorizontal: 16 },
-  addButton: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
-  banner: { alignSelf: 'center', paddingHorizontal: 18, paddingVertical: 10, borderRadius: 18 },
+  top: { position: 'absolute', top: 0, left: 0, right: 0, paddingTop: 10, gap: 9 },
+  searchRow: { flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 16 },
+  searchBox: { flex: 1, minHeight: 51, borderRadius: 25, borderWidth: 1, paddingHorizontal: 15, flexDirection: 'row', alignItems: 'center', gap: 9, elevation: 3 },
+  searchInput: { flex: 1, minWidth: 0, fontSize: 15, paddingVertical: 12 },
+  addButton: { width: 51, height: 51, borderRadius: 25.5, alignItems: 'center', justifyContent: 'center', elevation: 3 },
+  chipRow: { paddingHorizontal: 16, gap: 8, paddingBottom: 2 },
+  results: { marginHorizontal: 16, borderRadius: 18, borderWidth: 1, overflow: 'hidden', elevation: 3 },
+  resultRow: { minHeight: 64, paddingHorizontal: 12, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 10, borderBottomWidth: StyleSheet.hairlineWidth },
+  resultIcon: { width: 38, height: 38, borderRadius: 13, alignItems: 'center', justifyContent: 'center' },
+  noResults: { padding: 20, textAlign: 'center' },
+  banner: { marginHorizontal: 16, paddingHorizontal: 14, paddingVertical: 13, borderWidth: 1, borderRadius: 17, flexDirection: 'row', alignItems: 'center', gap: 10, elevation: 3 },
   bottom: { position: 'absolute', left: 0, right: 0, bottom: 0, gap: 14 },
 });

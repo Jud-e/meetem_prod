@@ -4,6 +4,7 @@ import { createApp } from '../src/app.js';
 import { AuthProvider } from '../src/auth.js';
 import { Config } from '../src/config.js';
 import { MemoryStore } from '../src/memoryStore.js';
+import { PushMessage, PushSender, resetPushThrottle } from '../src/push.js';
 import { purgeOldReports } from '../src/purgeReports.js';
 import { checkUsername } from '../src/validation.js';
 
@@ -23,7 +24,11 @@ const fakeAuth = (created: Record<string, number> = {}, validAppCheck = 'good-ap
   async deleteUser(uid) {
     deletedAuth.push(uid);
   },
+  async setDisabled(uid, disabled) {
+    disabledAuth[uid] = disabled;
+  },
 });
+const disabledAuth: Record<string, boolean> = {};
 const deletedAuth: string[] = [];
 
 function setup(overrides: Partial<Config> = {}, created: Record<string, number> = {}) {
@@ -32,19 +37,29 @@ function setup(overrides: Partial<Config> = {}, created: Record<string, number> 
     appCheckEnforce: false,
     reportMinAccountAgeMs: 0,
     usernameHoldMs: 14 * DAY,
+    pushPreview: true,
     now: () => clock,
     ...overrides,
   };
-  const app = createApp({ store, auth: fakeAuth(created), config });
+  const sent: PushMessage[] = [];
+  const dead: string[] = [];
+  const push: PushSender = {
+    async send(msgs) {
+      sent.push(...msgs);
+      return { invalidTokens: msgs.map((m) => m.to).filter((t) => dead.includes(t)) };
+    },
+  };
+  const app = createApp({ store, auth: fakeAuth(created), config, push });
   store.groups.set('g1', { id: 'g1', memberIds: ['alice', 'bob', 'carol', 'dave'], excludedUserIds: [] });
   for (const u of ['alice', 'bob', 'carol', 'dave']) store.profiles.set(u, { username: u });
   const as = (uid: string) => ({ Authorization: `Bearer tok-${uid}` });
-  return { store, app, as, config };
+  return { store, app, as, config, sent, dead };
 }
 
 beforeEach(() => {
   clock = 1_800_000_000_000;
   deletedAuth.length = 0;
+  resetPushThrottle();
 });
 
 describe('authentication', () => {
@@ -382,10 +397,12 @@ describe('create event', () => {
     await request(app).post('/v1/events').set(as('alice')).send({ ...good(), schedule: { weekday: 3, hour: 18, minute: 30 } }).expect(201);
     await request(app).post('/v1/events').set(as('alice')).send({ ...good(), schedule: { weekday: 9, hour: 18, minute: 30 } }).expect(400);
   });
-  it('caps people at 5 events per day', async () => {
+  it('caps brand-new hosts at 2 events per day', async () => {
     const { app, as } = setup();
-    for (let i = 0; i < 5; i++) await request(app).post('/v1/events').set(as('dave')).send(good()).expect(201);
-    await request(app).post('/v1/events').set(as('dave')).send(good()).expect(429);
+    for (let i = 0; i < 2; i++) await request(app).post('/v1/events').set(as('dave')).send(good()).expect(201);
+    const res = await request(app).post('/v1/events').set(as('dave')).send(good());
+    expect(res.status).toBe(429);
+    expect(res.body.error).toContain('new host');
     clock += 2 * DAY; // a new day: allowed again
     await request(app).post('/v1/events').set(as('dave')).send(good()).expect(201);
   });
@@ -433,5 +450,372 @@ describe('start a group', () => {
     const { app, as } = setup();
     for (let i = 0; i < 10; i++) await request(app).post(`/v1/events/e${i}/groups`).set(as('carol')).send({ eventName: 'x', maxMembers: 4 });
     await request(app).post('/v1/events/e11/groups').set(as('carol')).send({ eventName: 'x', maxMembers: 4 }).expect(429);
+  });
+});
+
+describe('host tiers', () => {
+  const ev = () => ({
+    name: 'Chess in the park', category: 'games', time: new Date(clock + DAY).toISOString(),
+    lat: 49.2, lng: -122.9, venue: 'Queens Park', publicPlace: true,
+  });
+  const pastEvent = (store: MemoryStore, uid: string, n: number) => {
+    for (let i = 0; i < n; i++) {
+      const data = { ...ev(), time: new Date(clock - (i + 2) * DAY).toISOString(), createdBy: uid, createdAt: clock - 30 * DAY, hostTier: 'new' as const, publicPlace: true as const };
+      store.events.push({ id: `old-${uid}-${i}`, createdBy: uid, createdAt: data.createdAt, time: data.time, isUgc: true, data });
+    }
+  };
+
+  it('an account of unknown age is never trusted', async () => {
+    const { app, as, store } = setup();
+    pastEvent(store, 'bob', 3);
+    expect((await request(app).post('/v1/events').set(as('bob')).send(ev()).expect(201)).body.hostTier).toBe('new');
+  });
+  it('a first-time host is "new" and the tier is saved on the event', async () => {
+    const { app, as, store } = setup();
+    const res = await request(app).post('/v1/events').set(as('alice')).send(ev()).expect(201);
+    expect(res.body.hostTier).toBe('new');
+    expect(store.events.find((e) => e.id === res.body.id)!.data!.hostTier).toBe('new');
+  });
+  it('becomes "trusted" with an old enough account, 2 past events and no strikes (cap rises to 5)', async () => {
+    const { app, as, store } = setup({}, { bob: clock - 60 * DAY });
+    pastEvent(store, 'bob', 2);
+    const first = await request(app).post('/v1/events').set(as('bob')).send(ev()).expect(201);
+    expect(first.body.hostTier).toBe('trusted');
+    for (let i = 0; i < 4; i++) await request(app).post('/v1/events').set(as('bob')).send(ev()).expect(201);
+    await request(app).post('/v1/events').set(as('bob')).send(ev()).expect(429);
+  });
+  it('stays "new" when the account is under 7 days old, even with history', async () => {
+    const { app, as, store } = setup({}, { bob: clock - 2 * DAY });
+    pastEvent(store, 'bob', 3);
+    expect((await request(app).post('/v1/events').set(as('bob')).send(ev()).expect(201)).body.hostTier).toBe('new');
+  });
+  it('stays "new" with only 1 past event', async () => {
+    const { app, as, store } = setup({}, { bob: clock - 60 * DAY });
+    pastEvent(store, 'bob', 1);
+    expect((await request(app).post('/v1/events').set(as('bob')).send(ev()).expect(201)).body.hostTier).toBe('new');
+  });
+  it('events that have not happened yet do not count toward trust', async () => {
+    const { app, as, store } = setup();
+    for (let i = 0; i < 3; i++) await request(app).post('/v1/events').set(as('bob')).send(ev()).catch(() => undefined);
+    const res = await request(app).post('/v1/events').set(as('carol')).send(ev()).expect(201);
+    expect(res.body.hostTier).toBe('new');
+    expect(store.events.length).toBeGreaterThan(0);
+  });
+  it('a strike (removal after reports) drops a trusted host back to "new"', async () => {
+    const { app, as, store } = setup({}, { carol: clock - 60 * DAY });
+    pastEvent(store, 'carol', 2);
+    store.profiles.set('carol', { username: 'carol', strikes: 1 });
+    expect((await request(app).post('/v1/events').set(as('carol')).send(ev()).expect(201)).body.hostTier).toBe('new');
+  });
+  it('"verified" hosts (marked by you in the database) get the top tier and a cap of 10', async () => {
+    const { app, as, store } = setup();
+    store.profiles.set('dave', { username: 'dave', verified: true });
+    for (let i = 0; i < 10; i++) {
+      const r = await request(app).post('/v1/events').set(as('dave')).send(ev()).expect(201);
+      expect(r.body.hostTier).toBe('verified');
+    }
+    await request(app).post('/v1/events').set(as('dave')).send(ev()).expect(429);
+  });
+  it('the tier cannot be set by the client', async () => {
+    const { app, as } = setup();
+    await request(app).post('/v1/events').set(as('alice')).send({ ...ev(), hostTier: 'verified' }).expect(400);
+  });
+  it('being removed after 3 reports adds a strike to the person', async () => {
+    const { app, as, store } = setup();
+    for (const by of ['alice', 'bob', 'dave']) {
+      await request(app).post('/v1/groups/g1/reports').set(as(by)).send({ reportedUserId: 'carol', reason: 'spam' });
+    }
+    expect(store.profiles.get('carol')!.strikes).toBe(1);
+  });
+});
+
+describe('push notifications', () => {
+  const TOKEN = 'ExponentPushToken[abcdefghijklmnop123456]';
+  const TOKEN2 = 'ExponentPushToken[zzzzzzzzzzzzzzzzzzzz22]';
+  const send = (app: ReturnType<typeof setup>['app'], as: ReturnType<typeof setup>['as'], user: string, body: object) =>
+    request(app).post('/v1/groups/g1/messages').set(as(user)).send(body);
+  const flush = () => new Promise((r) => setTimeout(r, 20));
+
+  it('saves and removes a push token, and rejects junk', async () => {
+    const { app, as, store } = setup();
+    await request(app).post('/v1/push-token').set(as('bob')).send({ token: TOKEN }).expect(200);
+    expect(store.pushTokens.get('bob')).toEqual([TOKEN]);
+    await request(app).post('/v1/push-token').set(as('bob')).send({ token: 'not-a-token' }).expect(400);
+    await request(app).post('/v1/push-token').set(as('bob')).send({ token: TOKEN, extra: 1 }).expect(400);
+    await request(app).post('/v1/push-token').send({ token: TOKEN }).expect(401);
+    await request(app).post('/v1/push-token/remove').set(as('bob')).send({ token: TOKEN }).expect(200);
+    expect(store.pushTokens.get('bob')).toEqual([]);
+  });
+  it('a device belongs to one account: a second person signing in on it takes the token over', async () => {
+    const { app, as, store } = setup();
+    await request(app).post('/v1/push-token').set(as('bob')).send({ token: TOKEN }).expect(200);
+    await request(app).post('/v1/push-token').set(as('carol')).send({ token: TOKEN }).expect(200);
+    expect(store.pushTokens.get('bob')).toEqual([]);
+    expect(store.pushTokens.get('carol')).toEqual([TOKEN]);
+  });
+  it('keeps at most 5 devices per person', async () => {
+    const { app, as, store } = setup();
+    for (let i = 0; i < 7; i++) await request(app).post('/v1/push-token').set(as('bob')).send({ token: `ExponentPushToken[device${i}abcdefghij]` }).expect(200);
+    expect(store.pushTokens.get('bob')).toHaveLength(5);
+  });
+  it('notifies the other members (not the sender) with the group name and a preview', async () => {
+    const { app, as, store, sent } = setup();
+    store.groups.get('g1')!.eventName = 'Seawall run';
+    store.pushTokens.set('alice', ['ExponentPushToken[alicealicealice1234]']);
+    store.pushTokens.set('bob', [TOKEN]);
+    await send(app, as, 'alice', { text: 'see you at 6' }).expect(201);
+    await flush();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ to: TOKEN, title: 'Seawall run', body: 'alice: see you at 6', data: { groupId: 'g1' } });
+  });
+  it('says "📷 Photo" for photo-only messages', async () => {
+    const { app, as, store, sent } = setup();
+    store.pushTokens.set('bob', [TOKEN]);
+    await send(app, as, 'alice', { imageData: 'data:image/jpeg;base64,/9j/' + 'A'.repeat(400) }).expect(201);
+    await flush();
+    expect(sent[0]!.body).toBe('alice: 📷 Photo');
+  });
+  it('hides the content when previews are off', async () => {
+    const { app, as, store, sent } = setup({ pushPreview: false });
+    store.pushTokens.set('bob', [TOKEN]);
+    await send(app, as, 'alice', { text: 'private plans' }).expect(201);
+    await flush();
+    expect(sent[0]).toMatchObject({ title: 'MeetEm', body: 'New message' });
+  });
+  it('does not notify people who blocked the sender', async () => {
+    const { app, as, store, sent } = setup();
+    store.pushTokens.set('bob', [TOKEN]);
+    store.pushTokens.set('carol', [TOKEN2]);
+    store.blocks.set('bob', ['alice']);
+    await send(app, as, 'alice', { text: 'hi' }).expect(201);
+    await flush();
+    expect(sent.map((m) => m.to)).toEqual([TOKEN2]);
+  });
+  it('sends at most one notification per person per group every 20 seconds', async () => {
+    const { app, as, store, sent } = setup();
+    store.pushTokens.set('bob', [TOKEN]);
+    await send(app, as, 'alice', { text: 'one' }).expect(201);
+    await flush();
+    await send(app, as, 'alice', { text: 'two' }).expect(201);
+    await flush();
+    expect(sent).toHaveLength(1);
+    clock += 21_000;
+    await send(app, as, 'alice', { text: 'three' }).expect(201);
+    await flush();
+    expect(sent).toHaveLength(2);
+  });
+  it('forgets tokens the push service reports as dead', async () => {
+    const { app, as, store, dead } = setup();
+    store.pushTokens.set('bob', [TOKEN]);
+    dead.push(TOKEN);
+    await send(app, as, 'alice', { text: 'hi' }).expect(201);
+    await flush();
+    expect(store.pushTokens.get('bob')).toEqual([]);
+  });
+  it('a failing push service never breaks sending a message', async () => {
+    const store = new MemoryStore();
+    store.groups.set('g1', { id: 'g1', memberIds: ['alice', 'bob'], excludedUserIds: [] });
+    store.profiles.set('alice', { username: 'alice' });
+    store.pushTokens.set('bob', [TOKEN]);
+    const app = createApp({
+      store, auth: fakeAuth(), config: { appCheckEnforce: false, reportMinAccountAgeMs: 0, usernameHoldMs: DAY, pushPreview: true, now: () => clock },
+      push: { async send() { throw new Error('push service down'); } },
+    });
+    await request(app).post('/v1/groups/g1/messages').set({ Authorization: 'Bearer tok-alice' }).send({ text: 'hi' }).expect(201);
+    await flush();
+  });
+  it('deleting an account removes its push tokens', async () => {
+    const { app, as, store } = setup();
+    store.pushTokens.set('bob', [TOKEN]);
+    await request(app).post('/v1/account/delete').set(as('bob')).send({ confirm: 'DELETE' }).expect(200);
+    expect(store.pushTokens.has('bob')).toBe(false);
+  });
+});
+
+describe('editing and cancelling an event', () => {
+  const mk = (over: object = {}) => ({
+    name: 'Board games', category: 'games', time: new Date(clock + DAY).toISOString(), lat: 49.2, lng: -122.9, venue: 'Queens Park', publicPlace: true, ...over,
+  });
+  const COVER = 'data:image/jpeg;base64,/9j/' + 'A'.repeat(400);
+  const TOKEN = 'ExponentPushToken[abcdefghijklmnop123456]';
+  async function make(s: ReturnType<typeof setup>) {
+    const res = await request(s.app).post('/v1/events').set(s.as('alice')).send(mk()).expect(201);
+    return res.body.id as string;
+  }
+
+  it('the host can change the details', async () => {
+    const s = setup();
+    const id = await make(s);
+    const time = new Date(clock + 2 * DAY).toISOString();
+    await request(s.app).patch(`/v1/events/${id}`).set(s.as('alice')).send({ name: 'Chess night', time, imageData: COVER, schedule: { weekday: 2, hour: 18, minute: 30 } }).expect(200);
+    const e = s.store.events.find((x) => x.id === id)!;
+    expect(e.name).toBe('Chess night');
+    expect(e.data!.time).toBe(time);
+    expect(e.data!.imageData).toBe(COVER);
+    expect(e.data!.schedule).toEqual({ weekday: 2, hour: 18, minute: 30 });
+  });
+  it('null removes the cover photo and the weekly repeat', async () => {
+    const s = setup();
+    const res = await request(s.app).post('/v1/events').set(s.as('alice')).send(mk({ imageData: COVER, schedule: { weekday: 1, hour: 9, minute: 0 } })).expect(201);
+    await request(s.app).patch(`/v1/events/${res.body.id}`).set(s.as('alice')).send({ imageData: null, schedule: null }).expect(200);
+    const e = s.store.events.find((x) => x.id === res.body.id)!;
+    expect(e.data!.imageData).toBeUndefined();
+    expect(e.data!.schedule).toBeUndefined();
+  });
+  it('only the host can edit or cancel, and strangers learn nothing about other events', async () => {
+    const s = setup();
+    const id = await make(s);
+    await request(s.app).patch(`/v1/events/${id}`).set(s.as('bob')).send({ name: 'Hijacked' }).expect(403);
+    await request(s.app).post(`/v1/events/${id}/cancel`).set(s.as('bob')).expect(403);
+    await request(s.app).patch(`/v1/events/${id}`).send({ name: 'Nope nope' }).expect(401);
+    await request(s.app).patch('/v1/events/missing').set(s.as('alice')).send({ name: 'Nope nope' }).expect(404);
+    s.store.events.push({ id: 'builtin', isUgc: false });
+    await request(s.app).patch('/v1/events/builtin').set(s.as('alice')).send({ name: 'Nope nope' }).expect(404);
+    expect(s.store.events.find((x) => x.id === id)!.name).toBe('Board games');
+  });
+  it('rejects bad edits: empty, extra or protected fields, past time, half a location, bad photo', async () => {
+    const s = setup();
+    const id = await make(s);
+    const patch = (b: object) => request(s.app).patch(`/v1/events/${id}`).set(s.as('alice')).send(b);
+    await patch({}).expect(400);
+    await patch({ publicPlace: false }).expect(400);
+    await patch({ createdBy: 'bob' }).expect(400);
+    await patch({ hostTier: 'verified' }).expect(400);
+    await patch({ cancelled: false }).expect(400);
+    await patch({ time: new Date(clock - 2 * DAY).toISOString() }).expect(400);
+    await patch({ lat: 49.3 }).expect(400);
+    await patch({ name: 'ab' }).expect(400);
+    await patch({ imageData: 'data:image/png;base64,xxxx' }).expect(400);
+  });
+  it('cancelling is idempotent, blocks further edits and new groups', async () => {
+    const s = setup();
+    const id = await make(s);
+    await request(s.app).post(`/v1/events/${id}/cancel`).set(s.as('alice')).expect(200);
+    await request(s.app).post(`/v1/events/${id}/cancel`).set(s.as('alice')).expect(200);
+    expect(s.store.events.find((x) => x.id === id)!.cancelled).toBe(true);
+    await request(s.app).patch(`/v1/events/${id}`).set(s.as('alice')).send({ name: 'Still on' }).expect(403);
+    s.store.stats.set(id, 5);
+    const g = await request(s.app).post(`/v1/events/${id}/groups`).set(s.as('alice')).send({ maxMembers: 5 }).expect(403);
+    expect(g.body.code).toBe('event_unavailable');
+  });
+  it('a hidden event cannot be edited or get groups', async () => {
+    const s = setup();
+    const id = await make(s);
+    await s.store.setEventHidden(id, true, 'test', clock);
+    await request(s.app).patch(`/v1/events/${id}`).set(s.as('alice')).send({ name: 'Sneaky edit' }).expect(403);
+    await request(s.app).post(`/v1/events/${id}/cancel`).set(s.as('alice')).expect(403);
+  });
+  it('notifies group members (not the host, not people who blocked the host) when time or place changes', async () => {
+    const s = setup();
+    const id = await make(s);
+    s.store.groups.set('ge', { id: 'ge', memberIds: ['alice', 'bob', 'carol'], excludedUserIds: [], eventId: id, eventName: 'Board games' });
+    for (const u of ['alice', 'bob', 'carol']) await s.store.addPushToken(u, `ExponentPushToken[${u}${'x'.repeat(14)}]`);
+    s.store.blocks.set('carol', ['alice']);
+    await request(s.app).patch(`/v1/events/${id}`).set(s.as('alice')).send({ venue: 'Another park' }).expect(200);
+    expect(s.sent.map((m) => m.to)).toEqual([`ExponentPushToken[bob${'x'.repeat(14)}]`]);
+    expect(s.sent[0]!.body).toContain('place changed');
+    expect(s.sent[0]!.data.groupId).toBe('ge');
+  });
+  it('does not notify for a change that is not time, place or name', async () => {
+    const s = setup();
+    const id = await make(s);
+    s.store.groups.set('ge', { id: 'ge', memberIds: ['alice', 'bob'], excludedUserIds: [], eventId: id });
+    await s.store.addPushToken('bob', TOKEN);
+    await request(s.app).patch(`/v1/events/${id}`).set(s.as('alice')).send({ category: 'food' }).expect(200);
+    expect(s.sent).toHaveLength(0);
+  });
+  it('notifies group members when the host cancels', async () => {
+    const s = setup();
+    const id = await make(s);
+    s.store.groups.set('ge', { id: 'ge', memberIds: ['alice', 'bob'], excludedUserIds: [], eventId: id });
+    await s.store.addPushToken('bob', TOKEN);
+    await request(s.app).post(`/v1/events/${id}/cancel`).set(s.as('alice')).expect(200);
+    expect(s.sent).toHaveLength(1);
+    expect(s.sent[0]!.body).toContain('cancelled');
+  });
+});
+
+describe('moderation tools', () => {
+  async function mod(s: ReturnType<typeof setup>) {
+    const { Moderation } = await import('../src/admin/moderation.js');
+    return new Moderation(s.store, fakeAuth(), () => clock);
+  }
+  const report = (s: ReturnType<typeof setup>, by: string, target: string) =>
+    request(s.app).post('/v1/groups/g1/reports').set(s.as(by)).send({ reportedUserId: target, reason: 'spam' });
+
+  it('lists open reports newest first and resolves them', async () => {
+    const s = setup();
+    await report(s, 'alice', 'carol');
+    clock += 1000;
+    await report(s, 'bob', 'dave');
+    const m = await mod(s);
+    const open = await m.openReports();
+    expect(open.map((r) => r.reportedUserId)).toEqual(['dave', 'carol']);
+    await m.resolveReport(open[0]!.id, 'warned');
+    expect((await m.openReports()).map((r) => r.reportedUserId)).toEqual(['carol']);
+    expect((await m.reports('resolved'))[0]!.resolution).toBe('warned');
+    await expect(m.resolveReport('nope', 'x')).rejects.toThrow();
+  });
+  it('finds people by @username and rejects unknown names', async () => {
+    const s = setup();
+    await s.store.claimUsername('carol', 'carol', clock, 0).catch(() => undefined);
+    const m = await mod(s);
+    expect(await m.resolveUser('@carol')).toBe('carol');
+    await expect(m.resolveUser('@nobodyhere')).rejects.toThrow();
+    await expect(m.resolveUser('  ')).rejects.toThrow();
+  });
+  it('shows a summary of strikes, groups, events and reports', async () => {
+    const s = setup();
+    for (const by of ['alice', 'bob', 'dave']) await report(s, by, 'carol');
+    const m = await mod(s);
+    const u = await m.user('carol');
+    expect(u).toMatchObject({ strikes: 1, reportsAgainst: 3, distinctReporters: 3, banned: false });
+  });
+  it('ban disables the account, removes them from groups, hides their events and keeps the evidence', async () => {
+    const s = setup();
+    const ev = await request(s.app).post('/v1/events').set(s.as('carol')).send({
+      name: 'Sketchy meetup', category: 'games', time: new Date(clock + DAY).toISOString(), lat: 49.2, lng: -122.9, venue: 'Park', publicPlace: true,
+    }).expect(201);
+    await request(s.app).post('/v1/groups/g1/messages').set(s.as('carol')).send({ text: 'hello' }).expect(201);
+    const m = await mod(s);
+    const out = await m.ban('carol', 'harassment');
+    expect(out).toMatchObject({ groupsLeft: 1, eventsHidden: 1 });
+    expect(disabledAuth.carol).toBe(true);
+    expect(s.store.profiles.get('carol')!.banned).toBe(true);
+    expect(s.store.groups.get('g1')!.memberIds).not.toContain('carol');
+    expect(s.store.events.find((e) => e.id === ev.body.id)!.hidden).toBe(true);
+    expect(s.store.messages).toHaveLength(1);
+    await m.unban('carol');
+    expect(disabledAuth.carol).toBe(false);
+    expect(s.store.profiles.get('carol')!.banned).toBe(false);
+  });
+  it('verify / unverify / clear strikes change the host tier', async () => {
+    const s = setup();
+    const m = await mod(s);
+    await m.verify('dave', true);
+    expect((await request(s.app).post('/v1/events').set(s.as('dave')).send({
+      name: 'Library club', category: 'learning', time: new Date(clock + DAY).toISOString(), lat: 49.2, lng: -122.9, venue: 'Library', publicPlace: true,
+    }).expect(201)).body.hostTier).toBe('verified');
+    await m.verify('dave', false);
+    expect(s.store.profiles.get('dave')!.verified).toBe(false);
+    s.store.profiles.set('bob', { username: 'bob', strikes: 2 });
+    await m.clearStrikes('bob');
+    expect(s.store.profiles.get('bob')!.strikes).toBe(0);
+  });
+  it('hides and unhides one event, removes one message, and says so for unknown ids', async () => {
+    const s = setup();
+    const ev = await request(s.app).post('/v1/events').set(s.as('alice')).send({
+      name: 'Board games', category: 'games', time: new Date(clock + DAY).toISOString(), lat: 49.2, lng: -122.9, venue: 'Park', publicPlace: true,
+    }).expect(201);
+    const m = await mod(s);
+    await m.hideEvent(ev.body.id, true, 'spam');
+    expect(s.store.events.find((e) => e.id === ev.body.id)!.hidden).toBe(true);
+    await m.hideEvent(ev.body.id, false, '');
+    expect(s.store.events.find((e) => e.id === ev.body.id)!.hidden).toBe(false);
+    await expect(m.hideEvent('nope', true, '')).rejects.toThrow();
+    await request(s.app).post('/v1/groups/g1/messages').set(s.as('alice')).send({ text: 'bad words' }).expect(201);
+    await m.removeMessage('g1', s.store.messages[0]!.id);
+    expect(s.store.messages[0]!.message.text).toBe('[removed by a moderator]');
+    await expect(m.removeMessage('g1', 'nope')).rejects.toThrow();
   });
 });

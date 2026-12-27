@@ -19,59 +19,10 @@ import { friendlyError } from '@/services/api';
 import { deleteAccount } from '@/services/authService';
 import { auth } from '@/services/firebase';
 import { useTheme } from '@/theme/ThemeProvider';
+import type { Theme } from '@/theme/theme';
 
 type IconName = ComponentProps<typeof Ionicons>['name'];
 type AccountAction = 'logout' | 'delete';
-
-const LIGHT_COLORS = {
-  background: '#FAF7F2',
-  surface: '#FFFDFA',
-  primary: '#104B36',
-  accent: '#104B36',
-  onPrimary: '#FFFFFF',
-  text: '#171917',
-  muted: '#686963',
-  divider: '#E4DFD7',
-  iconBg: '#E5ECE2',
-  pressed: '#EEEBE3',
-  danger: '#A83D38',
-  dangerBg: '#F5E5E0',
-};
-
-const DARK_COLORS = {
-  background: '#161C18',
-  surface: '#202A23',
-  primary: '#1C654B',
-  accent: '#B9DDC9',
-  onPrimary: '#FFFFFF',
-  text: '#F3F4EE',
-  muted: '#B2BAB2',
-  divider: '#303C34',
-  iconBg: '#304339',
-  pressed: '#2B382F',
-  danger: '#F5A5A0',
-  dangerBg: '#482F2D',
-};
-
-type ProfileColors = typeof LIGHT_COLORS;
-
-// Local screen palette: matches Messages and Group Chat without changing
-// ThemeProvider or the app's existing bottom navigation.
-function getProfileColors(themeBackground: string): ProfileColors {
-  let hex = themeBackground.replace('#', '');
-  if (/^[0-9a-fA-F]{3}$/.test(hex)) {
-    hex = hex.split('').map((character) => character + character).join('');
-  }
-  if (!/^[0-9a-fA-F]{6}$/.test(hex)) return LIGHT_COLORS;
-
-  const r = parseInt(hex.slice(0, 2), 16);
-  const g = parseInt(hex.slice(2, 4), 16);
-  const b = parseInt(hex.slice(4, 6), 16);
-
-  return (0.299 * r + 0.587 * g + 0.114 * b) < 128
-    ? DARK_COLORS
-    : LIGHT_COLORS;
-}
 
 function initialsFor(name: string): string {
   return name
@@ -90,14 +41,14 @@ function ProfileAvatar({
 }: {
   name?: string | null;
   photoUrl?: string | null;
-  colors: ProfileColors;
+  colors: Theme;
 }) {
   const [failedUri, setFailedUri] = useState<string | undefined>();
   const initials = name ? initialsFor(name) : '';
 
   return (
-    <View style={[styles.avatarRing, { borderColor: colors.divider }]}>
-      <View style={[styles.avatar, { backgroundColor: colors.iconBg }]}>
+    <View style={[styles.avatarRing, { borderColor: colors.border }]}>
+      <View style={[styles.avatar, { backgroundColor: colors.soft }]}>
         {photoUrl && failedUri !== photoUrl ? (
           <Image
             source={{ uri: photoUrl }}
@@ -129,7 +80,7 @@ function SettingsRow({
 }: {
   icon: IconName;
   label: string;
-  colors: ProfileColors;
+  colors: Theme;
   onPress: () => void;
   danger?: boolean;
   disabled?: boolean;
@@ -150,36 +101,35 @@ function SettingsRow({
     >
       <View style={[
         styles.settingIcon,
-        { backgroundColor: danger ? colors.dangerBg : colors.iconBg },
+        { backgroundColor: danger ? colors.errorBackground : colors.soft },
       ]}>
         <Ionicons
           name={icon}
           size={21}
-          color={danger ? colors.danger : colors.accent}
+          color={danger ? colors.error : colors.accent}
         />
       </View>
       <Text style={[
         styles.settingLabel,
-        { color: danger ? colors.danger : colors.text },
+        { color: danger ? colors.error : colors.text },
       ]}>
         {label}
       </Text>
       {loading ? (
-        <ActivityIndicator size="small" color={danger ? colors.danger : colors.accent} />
+        <ActivityIndicator size="small" color={danger ? colors.error : colors.accent} />
       ) : (
-        <Ionicons name="chevron-forward" size={19} color={colors.muted} />
+        <Ionicons name="chevron-forward" size={19} color={colors.textMuted} />
       )}
     </Pressable>
   );
 }
 
-function Separator({ colors }: { colors: ProfileColors }) {
-  return <View style={[styles.separator, { backgroundColor: colors.divider }]} />;
+function Separator({ colors }: { colors: Theme }) {
+  return <View style={[styles.separator, { backgroundColor: colors.border }]} />;
 }
 
 export default function ProfileScreen() {
-  const theme = useTheme();
-  const colors = getProfileColors(theme.background);
+  const colors = useTheme();
   const router = useRouter();
 
   // Refresh Firebase profile details when returning from Edit profile.
@@ -266,7 +216,7 @@ export default function ProfileScreen() {
           onPress={() => router.back()}
           style={({ pressed }) => [
             styles.backButton,
-            { backgroundColor: pressed ? colors.pressed : colors.iconBg },
+            { backgroundColor: pressed ? colors.pressed : colors.soft },
           ]}
         >
           <Ionicons name="chevron-back" size={25} color={colors.accent} />
@@ -287,7 +237,7 @@ export default function ProfileScreen() {
               {displayName}
             </Text>
             {!!email && (
-              <Text style={[styles.email, { color: colors.muted }]}>
+              <Text style={[styles.email, { color: colors.textMuted }]}>
                 {email}
               </Text>
             )}
@@ -313,7 +263,7 @@ export default function ProfileScreen() {
             <Text accessibilityRole="header" style={[styles.sectionTitle, { color: colors.text }]}>
               Privacy &amp; safety
             </Text>
-            <View style={[styles.settingsGroup, { backgroundColor: colors.surface, borderColor: colors.divider }]}>
+            <View style={[styles.settingsGroup, { backgroundColor: colors.surface, borderColor: colors.border }]}>
               <SettingsRow
                 icon="ban-outline"
                 label="Blocked users"
@@ -336,7 +286,7 @@ export default function ProfileScreen() {
             <Text accessibilityRole="header" style={[styles.sectionTitle, { color: colors.text }]}>
               Account
             </Text>
-            <View style={[styles.settingsGroup, { backgroundColor: colors.surface, borderColor: colors.divider }]}>
+            <View style={[styles.settingsGroup, { backgroundColor: colors.surface, borderColor: colors.border }]}>
               <SettingsRow
                 icon="log-out-outline"
                 label={busy === 'logout' ? 'Logging out…' : 'Log out'}

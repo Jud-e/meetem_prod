@@ -19,7 +19,7 @@ const TIMEOUT_MS = 15000;
  * Calls the MeetEm backend with the signed-in user's Firebase ID token.
  * The server address comes from EXPO_PUBLIC_API_URL (for the Android emulator: http://10.0.2.2:8080).
  */
-export async function apiFetch<T>(path: string, options: { method?: 'GET' | 'POST'; body?: unknown } = {}): Promise<T> {
+export async function apiFetch<T>(path: string, options: { method?: 'GET' | 'POST' | 'PATCH'; body?: unknown } = {}): Promise<T> {
   if (!BASE) throw new ApiError(0, 'The server address is not set. Add EXPO_PUBLIC_API_URL to your .env and restart Metro.', 'not_configured');
   const user = auth?.currentUser;
   if (!user) throw new ApiError(401, 'Please sign in again.', 'unauthenticated');

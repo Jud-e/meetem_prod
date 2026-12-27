@@ -117,7 +117,21 @@ export async function createEvent(input: NewEventInput, _userId?: string): Promi
   return res.id;
 }
 
-export async function deleteEvent(eventId: string): Promise<void> {
-  if (!db) return;
-  await deleteDoc(doc(db, 'events', eventId));
+export type EventChanges = {
+  name?: string;
+  category?: EventCategory;
+  time?: string; // ISO
+  venue?: string;
+  schedule?: EventSchedule | null; // null = stop repeating weekly
+  imageData?: string | null; // null = back to the default photo
+};
+
+/** Changes an event you host, through the backend. Group members are notified of time/place/name changes. */
+export async function updateEvent(eventId: string, changes: EventChanges): Promise<void> {
+  await apiFetch(`/events/${encodeURIComponent(eventId)}`, { method: 'PATCH', body: changes });
+}
+
+/** Cancels an event you host. It disappears from the map and group members are told. */
+export async function cancelEvent(eventId: string): Promise<void> {
+  await apiFetch(`/events/${encodeURIComponent(eventId)}/cancel`, { method: 'POST', body: {} });
 }

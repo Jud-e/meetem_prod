@@ -10,6 +10,8 @@ export interface AuthProvider {
   accountCreatedAt(uid: string): Promise<number>;
   /** Deletes the Firebase Auth account (also invalidates their sessions). */
   deleteUser(uid: string): Promise<void>;
+  /** Blocks (or re-allows) sign-in for an account and signs out its existing sessions. */
+  setDisabled(uid: string, disabled: boolean): Promise<void>;
 }
 
 export const firebaseAuthProvider: AuthProvider = {
@@ -37,5 +39,9 @@ export const firebaseAuthProvider: AuthProvider = {
   async deleteUser(uid) {
     await getAuth().deleteUser(uid);
     await getAuth().revokeRefreshTokens(uid).catch(() => {}); // best effort; the account is already gone
+  },
+  async setDisabled(uid, disabled) {
+    await getAuth().updateUser(uid, { disabled });
+    if (disabled) await getAuth().revokeRefreshTokens(uid); // existing logins stop working at once
   },
 };

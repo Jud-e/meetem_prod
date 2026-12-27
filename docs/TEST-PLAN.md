@@ -8,7 +8,7 @@ Mark each line: pass / fail / notes.
 
 ## 0. Automated first
 - [ ] `npx tsc --noEmit` clean (root) and in `server/`
-- [ ] `cd server && npm test`: 64 tests pass
+- [ ] `cd server && npm test`: 85 tests pass
 - [ ] Rules tests (emulator): all pass, including the new lockdown denials (messages create, reports, member removal)
 
 ## 1. Backend path (old rules still live)
@@ -80,6 +80,47 @@ Mark each line: pass / fail / notes.
 - [ ] 8.5 A built-in (curated) event: starting a group works at any interest level; the group title is the event name
 - [ ] 8.6 Group size slider values 2 and 20 work; the created group opens in chat
 - [ ] 8.7 After publishing the new rules: direct event/group creation from the client is denied (rules tests cover this)
+
+## 9. Host tiers (new)
+- [ ] 9.1 Create an event with a fresh account: the server answers tier "new"; the Firestore event document has `hostTier: "new"`
+- [ ] 9.2 Create a 3rd event the same day as a new host: refused, message mentions "new host" (limit 2 per day)
+- [ ] 9.3 In the Firestore console set `verified: true` on your user document, create an event: tier "verified", limit 10 per day
+- [ ] 9.4 After the UI wiring: the card and detail sheet show the right badge; first-time host note shows only for "new"; built-in (featured) events show no badge
+- [ ] 9.5 Get 3 reports against a test user so they are removed from a group: their user document gets `strikes: 1`; they can no longer be "trusted"
+
+## 10. Push notifications (new). Needs the setup in docs/PUSH-AND-TIERS.md first
+- [ ] 10.1 Join a group: the notification permission prompt appears once; allow it
+- [ ] 10.2 Firestore `users/{uid}` now has a `pushTokens` list; the backend log shows no errors
+- [ ] 10.3 Two accounts in one group on two emulators/phones: A sends a message while B's app is in the background: B gets a notification titled with the event name; tapping it opens that chat
+- [ ] 10.4 A sends 3 messages in 10 seconds: B gets only one notification
+- [ ] 10.5 B blocks A: B stops getting notifications from A's messages
+- [ ] 10.6 A sends a photo only: body reads "A: 📷 Photo"
+- [ ] 10.7 B logs out: B stops getting notifications (token removed)
+- [ ] 10.8 With the app killed, tap a notification: app opens straight into that chat
+- [ ] 10.9 Before the push setup is done: the app still works, console shows "Push disabled" only
+
+## 11. Edit and cancel an event (new)
+Use two test accounts: A (host) and B (joined A's group; give B a push token if you have push set up).
+1. A creates an event, opens it, taps **Edit event**. Change the name only, save. The map shows the new name.
+2. A changes the time to later today. B gets a notification "…was updated: time changed". A gets none.
+3. A changes only the topic or cover photo. B gets **no** notification.
+4. A turns "Repeats weekly" on, then off. The weekly badge appears and disappears.
+5. A picks a time in the past. The app says it has passed; nothing is saved.
+6. B opens the same event: no Edit/Cancel buttons. (Server also refuses: `PATCH` as B returns 403.)
+7. A taps **Cancel this event**, confirms. The pin disappears from both phones. B gets "…was cancelled by the host".
+8. Cancelling again or editing a cancelled event does nothing harmful (server returns 403 for edits).
+9. Try to start a group on a cancelled event (stale screen): "This event is no longer available".
+
+## 12. Moderation tools (new). Command line, run on your laptop in `server/`
+Needs the same service-account key as the server (`GOOGLE_APPLICATION_CREDENTIALS` in `server/.env`). See `docs/MODERATION.md`.
+1. Report a throwaway account from another account, then `npm run mod -- reports`. The report shows with an id.
+2. `npm run mod -- user @throwaway` shows strikes, reports, groups, events.
+3. `npm run mod -- resolve <reportId> "warned"`; the report disappears from `reports`, appears under `reports --resolved`.
+4. `npm run mod -- hide-event <eventId> spam`: pin vanishes from the app. `unhide-event` brings it back.
+5. `npm run mod -- remove-message <groupId> <messageId>`: the chat shows "[removed by a moderator]".
+6. `npm run mod -- ban @throwaway` (no `--yes`): prints the summary and refuses. Add `--yes`: that account is signed out and cannot sign in again, is gone from its groups, and its events are hidden.
+7. `npm run mod -- unban @throwaway`: sign-in works again.
+8. `npm run mod -- verify @someone`: their next event shows the Verified host badge. `unverify` reverses it.
 
 ## Known gaps (not tested here because they need your setup)
 - Firestore-backed server code has never run against a real project until you run 1.x

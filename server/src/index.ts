@@ -4,6 +4,7 @@ import { createApp } from './app.js';
 import { firebaseAuthProvider } from './auth.js';
 import { configFromEnv } from './config.js';
 import { FirestoreStore } from './firestoreStore.js';
+import { expoPushSender } from './push.js';
 
 // Credentials: GOOGLE_APPLICATION_CREDENTIALS (path, outside the repo) or FIREBASE_SERVICE_ACCOUNT_JSON (host secret).
 const json = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
@@ -13,6 +14,7 @@ const app = createApp({
   store: new FirestoreStore(getFirestore()),
   auth: firebaseAuthProvider,
   config: configFromEnv(),
+  push: expoPushSender(),
   trustProxy: Number(process.env.TRUST_PROXY ?? 0),
 });
 

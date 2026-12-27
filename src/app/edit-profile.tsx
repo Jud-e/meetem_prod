@@ -1,27 +1,26 @@
 import { useRouter } from 'expo-router';
-import { useEffect, useState } from 'react';
-import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Alert, StyleSheet, Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 
-import { AppTextInput } from '@/components/AppTextInput';
-import { PrimaryButton } from '@/components/PrimaryButton';
+import { ActionButton, Field, FormPage, Notice, useMeetEmColors } from '@/components/MeetEmUI';
 import { friendlyError } from '@/services/api';
 import { checkUsernameAvailable, setUsername as saveUsername } from '@/services/authService';
 import { auth } from '@/services/firebase';
-import { useTheme } from '@/theme/ThemeProvider';
 
 const FORMAT_RE = /^[a-z0-9_.]{3,20}$/;
 
 type Status = 'idle' | 'checking' | 'available' | 'unavailable' | 'invalid';
 
 export default function EditProfileScreen() {
-  const theme = useTheme();
+  const c = useMeetEmColors();
   const router = useRouter();
   const current = auth?.currentUser?.displayName ?? '';
   const [username, setUsername] = useState(current);
   const [status, setStatus] = useState<Status>('idle');
   const [message, setMessage] = useState('');
   const [saving, setSaving] = useState(false);
+  const busy = useRef(false);
 
   const clean = username.trim().replace(/^@/, '').toLowerCase();
   const unchanged = clean === current.toLowerCase();
@@ -59,9 +58,11 @@ export default function EditProfileScreen() {
     };
   }, [clean, unchanged]);
 
-  const canSave = !unchanged && status !== 'invalid' && status !== 'unavailable' && status !== 'checking' && !saving;
+  const canSave = FORMAT_RE.test(clean) && !unchanged && status !== 'invalid' && status !== 'unavailable' && status !== 'checking' && !saving;
 
   async function handleSave() {
+    if (!canSave || busy.current) return;
+    busy.current = true;
     setSaving(true);
     try {
       await saveUsername(clean);
@@ -71,46 +72,38 @@ export default function EditProfileScreen() {
       setStatus('idle');
       setMessage(friendlyError(e));
     } finally {
+      busy.current = false;
       setSaving(false);
     }
   }
 
-  return (
-    <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
-      <View style={styles.content}>
-        <Pressable onPress={() => router.back()} style={styles.back}>
-          <Text style={{ color: theme.primary, fontSize: 16 }}>‹ Back</Text>
-        </Pressable>
-        <Text style={[styles.title, { color: theme.text }]}>Edit profile</Text>
-        <Text style={[styles.subtitle, { color: theme.textMuted }]}>
-          Your username is how other people see you. It is the only name shown in chats.
-        </Text>
 
-        <AppTextInput
-          label="Username"
-          value={username}
-          onChangeText={setUsername}
-          autoCapitalize="none"
-          autoCorrect={false}
-          error={status === 'invalid' || status === 'unavailable' || (status === 'idle' && message) ? message : undefined}
-        />
-        {status === 'checking' ? <Text style={{ color: theme.textMuted, fontSize: 13 }}>Checking…</Text> : null}
-        {status === 'available' ? <Text style={{ color: theme.primary, fontSize: 13, fontWeight: '600' }}>✓ Available</Text> : null}
-        <Text style={{ color: theme.textMuted, fontSize: 12, marginTop: 10 }}>
-          Changes are limited to a few per hour. Your old username is held for a while before anyone else can take it.
-        </Text>
-
-        <View style={{ flex: 1 }} />
-        <PrimaryButton label="Save" onPress={handleSave} loading={saving} disabled={!canSave} />
+  return <FormPage onBack={() => router.back()} headerTitle="Edit profile" disabled={saving}>
+    <View style={s.preview}>
+      <View style={[s.avatar, { backgroundColor: c.soft }]}>
+        <Text style={[s.initial, { color: c.accent }]}>{clean.charAt(0).toUpperCase() || '@'}</Text>
       </View>
-    </SafeAreaView>
-  );
+      <Text style={[s.handle, { color: c.text }]} numberOfLines={1}>{clean ? '@' + clean : 'Your username'}</Text>
+    </View>
+    <Text style={[s.description, { color: c.muted }]}>Your username is how other people see you. It is the only name shown in chats.</Text>
+    <Field label="Username" value={username} onChangeText={setUsername} icon="at-outline"
+      autoCapitalize="none" autoCorrect={false} editable={!saving}
+      error={status === 'invalid' || status === 'unavailable' || (status === 'idle' && message) ? message : undefined} />
+    {status === 'checking' && <View style={s.status}><ActivityIndicator size="small" color={c.accent} />
+      <Text style={{ color: c.muted, fontSize: 13 }}>Checking availability…</Text></View>}
+    {status === 'available' && <View style={s.status}><Ionicons name="checkmark-circle" size={18} color={c.accent} />
+      <Text style={{ color: c.accent, fontSize: 13, fontWeight: '700' }}>Username available</Text></View>}
+    <Notice>Changes are limited to a few per hour. Your old username is held for a while before anyone else can take it.</Notice>
+    <View style={{ flex: 1, minHeight: 28 }} />
+    <ActionButton label="Save changes" icon="checkmark" onPress={handleSave} loading={saving} disabled={!canSave} />
+  </FormPage>;
 }
 
-const styles = StyleSheet.create({
-  container: { flex: 1 },
-  content: { flex: 1, padding: 24, paddingTop: 16 },
-  back: { alignSelf: 'flex-start', marginBottom: 24 },
-  title: { fontSize: 28, fontWeight: '700' },
-  subtitle: { fontSize: 14, marginTop: 4, marginBottom: 24 },
+const s = StyleSheet.create({
+  preview: { alignItems: 'center', gap: 10, marginBottom: 24 },
+  avatar: { width: 94, height: 94, borderRadius: 47, alignItems: 'center', justifyContent: 'center' },
+  initial: { fontSize: 36, fontWeight: '700' },
+  handle: { fontSize: 18, fontWeight: '700', maxWidth: '100%' },
+  description: { fontSize: 14, lineHeight: 21, marginBottom: 24 },
+  status: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 14 },
 });

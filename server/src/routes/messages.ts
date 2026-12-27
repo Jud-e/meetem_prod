@@ -2,12 +2,13 @@ import express, { Router } from 'express';
 import { z } from 'zod';
 import { Config } from '../config.js';
 import { perUser } from '../middleware/limits.js';
+import { notifyNewMessage, PushSender } from '../push.js';
 import { Store } from '../store.js';
 import { IMAGE_BODY_LIMIT, isValidJpegDataUri, MESSAGE_MAX } from '../validation.js';
 
 const body = z.object({ text: z.string().optional(), imageData: z.string().optional() }).strict();
 
-export function messagesRouter(store: Store, config: Config): Router {
+export function messagesRouter(store: Store, config: Config, push: PushSender): Router {
   const r = Router();
   // At most 5 messages per 10 s and 40 per minute per account.
   const burst = perUser(10_000, 5, 'You are sending messages too fast.');
@@ -58,6 +59,8 @@ export function messagesRouter(store: Store, config: Config): Router {
       ...(imageData ? { imageData } : {}),
     });
     res.status(201).json({ id });
+    // After replying, so a slow push service never delays sending a message.
+    void notifyNewMessage({ store, push, config }, group, { uid, name: profile.username }, { text, hasPhoto: imageData !== undefined });
   });
   return r;
 }

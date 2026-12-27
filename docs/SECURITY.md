@@ -52,7 +52,7 @@ Rules tests: `npx firebase emulators:exec --only firestore --project demo-meetem
 Node + TypeScript + Express + firebase-admin. Verifies Firebase ID tokens and (when enabled) App Check tokens.
 Phase 1 endpoints: send message, claim username, file report. **Phase 1 is now wired into the app** (`src/services/api.ts`)
 and `firestore.rules` denies direct client writes to messages, reports, report tallies, usernames and member removal.
-`firestore.rules.phase1` is the previous ruleset (use it only to roll back). Event creation and group creation are also server-side now (public-place rule, 5 events per day, the 3-interested threshold for community events enforced by the server, group titles taken from the stored event). Join, leave and interest toggles still go straight to Firestore: the rules already stop tampering there, so they are not yet rate-limited. Chat photos (JPEG data URIs, 200k chars max, 3 per minute) and account deletion are also server-side. Phase 2: interest toggle, group join/leave, create event/group,
+`firestore.rules.phase1` is the previous ruleset (use it only to roll back). Event creation and group creation are also server-side now (public-place rule, 5 events per day, the 3-interested threshold for community events enforced by the server, group titles taken from the stored event). Join, leave and interest toggles still go straight to Firestore: the rules already stop tampering there, so they are not yet rate-limited. Push tokens are stored on the person's private user record (clients cannot read it) and are removed on log out and account deletion. Host tiers are computed by the server and cannot be set by clients. Chat photos (JPEG data URIs, 200k chars max, 3 per minute) and account deletion are also server-side. Phase 2: interest toggle, group join/leave, create event/group,
 block-aware joins, moderation queue. The app must be able to reach the backend, or chat, reporting and usernames stop working.
 
 ## 5. Accounts and privacy
@@ -97,3 +97,10 @@ block-aware joins, moderation queue. The app must be able to reach the backend, 
 - Email verification, password rules, reset flow.
 - Account deletion, privacy policy, retention for `reports`.
 - Rotate any key that was ever shared or committed.
+
+
+## 9. Event editing and moderation
+- Hosts change or cancel events only through the backend (`PATCH /v1/events/:id`, `POST /v1/events/:id/cancel`). The server checks the caller created the event, allows only community events, and refuses anything on a cancelled or moderator-hidden event. Protected fields (creator, tier, public-place flag, cancelled/hidden) cannot be sent. Firestore rules still deny all client writes to `events`.
+- Moderator actions (ban, hide, remove message, verify) exist only as a command line tool using the server's Firebase credentials. There is no moderation endpoint to attack. Anyone with the service-account key can use it, so keep the key off shared machines.
+- Bans disable the Firebase Auth account and revoke sessions; the server already rejects revoked tokens.
+- `hidden`/`cancelled` flags are enforced in the app (and the server for groups), but a modified client can still read the event document, as with all public event data.

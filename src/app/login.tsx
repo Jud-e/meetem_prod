@@ -1,19 +1,16 @@
-import { AppTextInput } from '@/components/AppTextInput';
-import { PrimaryButton } from '@/components/PrimaryButton';
-import { authErrorMessage, logIn } from '@/services/authService';
-import { useTheme } from '@/theme/ThemeProvider';
 import { useRouter } from 'expo-router';
-import { useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from "react-native-safe-area-context";
+import { useRef, useState } from 'react';
+import { View } from 'react-native';
+import { authErrorMessage, logIn } from '@/services/authService';
+import { ActionButton, Field, FormPage, Heading, TextLink } from '@/components/MeetEmUI';
 
 export default function LoginScreen() {
-  const theme = useTheme();
   const router = useRouter();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
+  const busy = useRef(false);
 
   function validate(): boolean {
     const next: Record<string, string> = {};
@@ -24,7 +21,8 @@ export default function LoginScreen() {
   }
 
   async function handleLogin() {
-    if (!validate()) return;
+    if (busy.current || !validate()) return;
+    busy.current = true;
     setLoading(true);
     try {
       await logIn(email, password);
@@ -32,47 +30,22 @@ export default function LoginScreen() {
     } catch (e) {
       setErrors({ password: authErrorMessage(e) });
     } finally {
+      busy.current = false;
       setLoading(false);
     }
   }
 
-  return (
-    <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
-      <ScrollView contentContainerStyle={styles.scroll}>
-        <Text style={[styles.eyebrow, { color: theme.primary }]}>WELCOME BACK</Text>
-        <Text style={[styles.title, { color: theme.text }]}>Log in</Text>
-        <Text style={[styles.subtitle, { color: theme.textMuted }]}>Good to see you again.</Text>
-        <View style={{ height: 24 }} />
-
-        <AppTextInput
-          label="Email address"
-          placeholder="you@example.com"
-          value={email}
-          onChangeText={setEmail}
-          autoCapitalize="none"
-          keyboardType="email-address"
-          error={errors.email}
-        />
-        <AppTextInput
-          label="Password"
-          placeholder="Your password"
-          value={password}
-          onChangeText={setPassword}
-          secureTextEntry
-          error={errors.password}
-        />
-
-        <View style={{ height: 4 }} />
-        <PrimaryButton label="Log in →" onPress={handleLogin} loading={loading} />
-      </ScrollView>
-    </SafeAreaView>
-  );
+  return <FormPage onBack={() => router.back()} disabled={loading}>
+    <Heading title="Welcome back." subtitle="Log in to keep exploring events and conversations." />
+    <Field label="Email address" placeholder="you@example.com" icon="mail-outline"
+      value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address"
+      autoCorrect={false} error={errors.email} editable={!loading} />
+    <Field label="Password" placeholder="Your password" icon="lock-closed-outline"
+      value={password} onChangeText={setPassword} secureTextEntry autoCapitalize="none" autoCorrect={false} error={errors.password}
+      editable={!loading} returnKeyType="go" onSubmitEditing={handleLogin} />
+    <View style={{ gap: 8, marginTop: 14 }}>
+      <ActionButton label="Log in" icon="arrow-forward" onPress={handleLogin} loading={loading} />
+      {!loading && <TextLink onPress={() => router.push('/signup')}>New to MeetEm? Create an account</TextLink>}
+    </View>
+  </FormPage>;
 }
-
-const styles = StyleSheet.create({
-  container: { flex: 1 },
-  scroll: { paddingHorizontal: 24, paddingTop: 24, paddingBottom: 40 },
-  eyebrow: { fontSize: 12, fontWeight: '700', letterSpacing: 0.6, marginBottom: 8 },
-  title: { fontSize: 28, fontWeight: '700' },
-  subtitle: { fontSize: 14, marginTop: 4 },
-});

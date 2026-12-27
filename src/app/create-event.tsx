@@ -1,10 +1,9 @@
 import * as ImagePicker from 'expo-image-picker';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useMemo, useState } from 'react';
-import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { AppTextInput } from '@/components/AppTextInput';
-import { PrimaryButton } from '@/components/PrimaryButton';
+import { useMemo, useRef, useState } from 'react';
+import { Ionicons } from '@expo/vector-icons';
+import { Image, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
+import { ActionButton, Chip, Field, FormPage, Notice, Section, useMeetEmColors } from '@/components/MeetEmUI';
 import { defaultImage } from '@/data/categoryImages';
 import { CATEGORIES } from '@/data/categories';
 import { formatClock, WEEKDAYS } from '@/data/eventTime';
@@ -12,26 +11,13 @@ import { currentUserId } from '@/services/currentUser';
 import { friendlyError } from '@/services/api';
 import { createEvent } from '@/services/eventService';
 import { compressToDataUri } from '@/services/imageUtil';
-import { useTheme } from '@/theme/ThemeProvider';
-import { EventCategory } from '@/types/models';
+import type { EventCategory } from '@/types/models';
 
 const MINUTES = [0, 15, 30, 45];
 
 // Firestore documents cap at 1 MB and the rules allow ~300 KB of image text, so keep covers small.
-function Chip({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
-  const theme = useTheme();
-  return (
-    <Pressable
-      onPress={onPress}
-      style={[styles.chip, { backgroundColor: selected ? theme.primary : theme.inputBackground, borderColor: theme.border }]}
-    >
-      <Text style={{ color: selected ? theme.onPrimary : theme.text, fontWeight: '600', fontSize: 13 }}>{label}</Text>
-    </Pressable>
-  );
-}
-
 export default function CreateEventScreen() {
-  const theme = useTheme();
+  const c = useMeetEmColors();
   const router = useRouter();
   const { lat, lng } = useLocalSearchParams<{ lat: string; lng: string }>();
 
@@ -47,8 +33,12 @@ export default function CreateEventScreen() {
   const [saving, setSaving] = useState(false);
   const [imageData, setImageData] = useState<string | null>(null);
   const [imageBusy, setImageBusy] = useState(false);
+  const submissionRef = useRef(false);
+  const photoRef = useRef(false);
 
   async function pickImage() {
+    if (photoRef.current || submissionRef.current) return;
+    photoRef.current = true;
     setImageBusy(true);
     try {
       const res = await ImagePicker.launchImageLibraryAsync({
@@ -68,6 +58,7 @@ export default function CreateEventScreen() {
       console.warn('pickImage failed', e);
       setError('Could not load that photo.');
     } finally {
+      photoRef.current = false;
       setImageBusy(false);
     }
   }
@@ -84,10 +75,11 @@ export default function CreateEventScreen() {
   );
 
   async function handleSubmit() {
+    if (submissionRef.current || photoRef.current) return;
     const latitude = Number(lat);
     const longitude = Number(lng);
     if (name.trim().length < 3) return setError('Give your event a name (3+ characters).');
-    if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return setError('Pick a spot on the map first.');
+    if (!lat || !lng || !Number.isFinite(latitude) || !Number.isFinite(longitude)) return setError('Pick a spot on the map first.');
 
     if (venue.trim().length < 3) return setError('Name the public place where people will meet.');
     if (!publicOk) return setError('Confirm that this is a public place.');
@@ -97,6 +89,7 @@ export default function CreateEventScreen() {
     if (when.getTime() < Date.now()) return setError('That time has already passed.');
 
     setError('');
+    submissionRef.current = true;
     setSaving(true);
     try {
       const id = await createEvent(
@@ -119,97 +112,102 @@ export default function CreateEventScreen() {
       console.warn('createEvent failed', e);
       setError(friendlyError(e, 'Could not save the event. Please try again.'));
     } finally {
+      submissionRef.current = false;
       setSaving(false);
     }
   }
 
-  return (
-    <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
-      <ScrollView contentContainerStyle={{ padding: 24, paddingBottom: 48 }} keyboardShouldPersistTaps="handled">
-        <Pressable onPress={() => router.back()} style={{ marginBottom: 16 }}>
-          <Text style={{ color: theme.primary, fontSize: 16 }}>‹ Back</Text>
-        </Pressable>
-        <Text style={[styles.title, { color: theme.text }]}>New event</Text>
-        <Text style={{ color: theme.textMuted, marginTop: 4, marginBottom: 20 }}>
-          Community events need 3+ interested people before a group chat opens.
-        </Text>
 
-        <AppTextInput label="Event name" placeholder="Sunday chess in the park" value={name} onChangeText={setName} />
-        <AppTextInput label="Public place" placeholder="Queen's Park bandstand" value={venue} onChangeText={setVenue} />
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 8, marginBottom: 4 }}>
-          <Switch value={publicOk} onValueChange={setPublicOk} trackColor={{ true: theme.primary }} />
-          <Text style={{ color: theme.textMuted, flex: 1, fontSize: 13 }}>
-            This is a public place (park, library, café, community centre). MeetEm events must not be held at private homes.
-          </Text>
-        </View>
+  const disabled = saving || imageBusy;
 
-        <Text style={[styles.label, { color: theme.textMuted }]}>Topic</Text>
-        <View style={styles.wrap}>
-          {CATEGORIES.map((c) => (
-            <Chip key={c.key} label={`${c.emoji} ${c.label}`} selected={category === c.key} onPress={() => setCategory(c.key)} />
-          ))}
-        </View>
+  return <FormPage headerTitle="New event" onBack={() => router.back()} disabled={saving}>
+    <View style={{ marginBottom: 24 }}>
+      <Notice icon="people-outline">Community events need 3+ interested people before a group chat opens.</Notice>
+    </View>
 
-        <Text style={[styles.label, { color: theme.textMuted }]}>Cover photo (optional)</Text>
-        <Image
-          source={imageData ? { uri: imageData } : defaultImage(category)}
-          style={styles.cover}
-          resizeMode="cover"
-        />
-        <View style={styles.wrap}>
-          <Chip label={imageBusy ? 'Loading…' : imageData ? 'Change photo' : '📷 Add your own photo'} selected={false} onPress={pickImage} />
-          {imageData ? <Chip label="Use default" selected={false} onPress={() => setImageData(null)} /> : null}
+    <Section title="Event details">
+      <Field label="Event name" placeholder="Sunday chess in the park" icon="calendar-outline"
+        value={name} onChangeText={setName} editable={!saving} />
+      <Field label="Public place" placeholder="Queen's Park bandstand" icon="location-outline"
+        value={venue} onChangeText={setVenue} editable={!saving} />
+      <View style={[s.switchCard, { backgroundColor: c.surface, borderColor: c.border }]}>
+        <Ionicons name="shield-checkmark-outline" size={23} color={c.accent} />
+        <View style={s.switchCopy}>
+          <Text style={[s.switchTitle, { color: c.text }]}>This is a public place</Text>
+          <Text style={[s.support, { color: c.muted }]}>Parks, libraries, cafés or community centres. No private homes.</Text>
         </View>
+        <Switch accessibilityLabel="Confirm this is a public place" value={publicOk} disabled={saving}
+          onValueChange={setPublicOk} trackColor={{ false: c.border, true: c.primary }} />
+      </View>
+    </Section>
 
-        <Text style={[styles.label, { color: theme.textMuted }]}>Day</Text>
-        <View style={styles.wrap}>
-          {days.map((d) => (
-            <Chip key={d.offset} label={d.label} selected={dayOffset === d.offset} onPress={() => setDayOffset(d.offset)} />
-          ))}
-        </View>
+    <Section title="Topic">
+      <View style={s.wrap}>
+        {CATEGORIES.map(item => <Chip key={item.key} label={item.label} selected={category === item.key}
+          disabled={saving} onPress={() => setCategory(item.key)} />)}
+      </View>
+    </Section>
 
-        <Text style={[styles.label, { color: theme.textMuted }]}>Time</Text>
-        <View style={styles.timeRow}>
-          <Pressable onPress={() => setHour((h) => (h + 23) % 24)} style={[styles.stepper, { borderColor: theme.border }]}>
-            <Text style={{ color: theme.text, fontSize: 18 }}>−</Text>
-          </Pressable>
-          <Text style={{ color: theme.text, fontSize: 20, fontWeight: '700', minWidth: 110, textAlign: 'center' }}>
-            {formatClock(hour, minute)}
-          </Text>
-          <Pressable onPress={() => setHour((h) => (h + 1) % 24)} style={[styles.stepper, { borderColor: theme.border }]}>
-            <Text style={{ color: theme.text, fontSize: 18 }}>+</Text>
-          </Pressable>
-        </View>
-        <View style={[styles.wrap, { marginTop: 10 }]}>
-          {MINUTES.map((m) => (
-            <Chip key={m} label={`:${String(m).padStart(2, '0')}`} selected={minute === m} onPress={() => setMinute(m)} />
-          ))}
-        </View>
+    <Section title="Cover photo (optional)">
+      <View style={[s.coverWrap, { backgroundColor: c.soft, borderColor: c.border }]}>
+        <Image source={imageData ? { uri: imageData } : defaultImage(category)}
+          style={s.cover} resizeMode="cover" accessibilityLabel="Event cover photo" />
+      </View>
+      <ActionButton label={imageData ? 'Change photo' : 'Add your own photo'} icon="camera-outline"
+        secondary onPress={pickImage} loading={imageBusy} disabled={saving} />
+      {!!imageData && <Pressable accessibilityRole="button" disabled={disabled}
+        onPress={() => setImageData(null)} style={s.reset}>
+        <Text style={{ color: c.accent, fontWeight: '700', fontSize: 13 }}>Use default cover</Text>
+      </Pressable>}
+    </Section>
 
-        <View style={styles.weeklyRow}>
-          <View style={{ flex: 1 }}>
-            <Text style={{ color: theme.text, fontWeight: '600' }}>Repeats weekly</Text>
-            <Text style={{ color: theme.textMuted, fontSize: 12 }}>For regular meetups, like a weekly club</Text>
-          </View>
-          <Switch value={weekly} onValueChange={setWeekly} trackColor={{ true: theme.primary }} />
+    <Section title="Date & time">
+      <Text style={[s.label, { color: c.muted }]}>Day</Text>
+      <View style={s.wrap}>
+        {days.map(d => <Chip key={d.offset} label={d.label} selected={d.offset === dayOffset}
+          disabled={saving} onPress={() => setDayOffset(d.offset)} />)}
+      </View>
+      <Text style={[s.label, { color: c.muted }]}>Time</Text>
+      <View style={[s.timeCard, { backgroundColor: c.surface, borderColor: c.border }]}>
+        <Pressable accessibilityRole="button" accessibilityLabel="One hour earlier"
+          disabled={saving} onPress={() => setHour(h => (h + 23) % 24)}
+          style={[s.stepper, { backgroundColor: c.soft }]}><Ionicons name="remove" size={24} color={c.accent} /></Pressable>
+        <Text style={[s.clock, { color: c.text }]}>{formatClock(hour, minute)}</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel="One hour later"
+          disabled={saving} onPress={() => setHour(h => (h + 1) % 24)}
+          style={[s.stepper, { backgroundColor: c.soft }]}><Ionicons name="add" size={24} color={c.accent} /></Pressable>
+      </View>
+      <View style={s.wrap}>
+        {MINUTES.map(m => <Chip key={m} label={`:${String(m).padStart(2, '0')}`} selected={minute === m}
+          disabled={saving} onPress={() => setMinute(m)} />)}
+      </View>
+      <View style={[s.switchCard, { backgroundColor: c.surface, borderColor: c.border }]}>
+        <Ionicons name="repeat-outline" size={23} color={c.accent} />
+        <View style={s.switchCopy}>
+          <Text style={[s.switchTitle, { color: c.text }]}>Repeats weekly</Text>
+          <Text style={[s.support, { color: c.muted }]}>For regular meetups and weekly clubs.</Text>
         </View>
+        <Switch accessibilityLabel="Repeat weekly" value={weekly} onValueChange={setWeekly} disabled={saving}
+          trackColor={{ false: c.border, true: c.primary }} />
+      </View>
+    </Section>
 
-        {error ? <Text style={{ color: theme.error, marginTop: 12 }}>{error}</Text> : null}
-        <View style={{ height: 20 }} />
-        {saving ? <ActivityIndicator color={theme.primary} /> : <PrimaryButton label="Create event" onPress={handleSubmit} />}
-      </ScrollView>
-    </SafeAreaView>
-  );
+    {!!error && <View style={{ marginBottom: 16 }}><Notice danger icon="alert-circle-outline">{error}</Notice></View>}
+    <ActionButton label="Create event" icon="arrow-forward" onPress={handleSubmit} loading={saving} disabled={imageBusy} />
+  </FormPage>;
 }
 
-const styles = StyleSheet.create({
-  container: { flex: 1 },
-  title: { fontSize: 28, fontWeight: '700' },
-  label: { fontSize: 13, fontWeight: '600', marginTop: 16, marginBottom: 8 },
+const s = StyleSheet.create({
   wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  chip: { paddingHorizontal: 12, height: 36, borderRadius: 18, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
-  cover: { width: '100%', height: 170, borderRadius: 14, marginBottom: 10 },
-  timeRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  stepper: { width: 40, height: 40, borderRadius: 20, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
-  weeklyRow: { flexDirection: 'row', alignItems: 'center', marginTop: 20, gap: 12 },
+  label: { fontSize: 13, fontWeight: '700' },
+  coverWrap: { borderRadius: 18, overflow: 'hidden', borderWidth: 1 },
+  cover: { width: '100%', height: 190 },
+  reset: { alignSelf: 'center', paddingVertical: 8 },
+  switchCard: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 14, borderRadius: 17, borderWidth: 1 },
+  switchCopy: { flex: 1, minWidth: 0, gap: 4 },
+  switchTitle: { fontSize: 14, fontWeight: '700' },
+  support: { fontSize: 12, lineHeight: 18 },
+  timeCard: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, borderWidth: 1, borderRadius: 18 },
+  stepper: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
+  clock: { flex: 1, textAlign: 'center', fontSize: 24, fontWeight: '800', letterSpacing: -0.5 },
 });

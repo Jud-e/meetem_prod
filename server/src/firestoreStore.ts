@@ -1,5 +1,5 @@
 import { FieldValue, Firestore } from 'firebase-admin/firestore';
-import { EventInfo, NewEvent, NewGroup, ClaimResult, FileReportInput, FileReportResult, GroupRecord, NewMessage, ProfileRecord, Store } from './store.js';
+import { EventPatch, ReportRow, UserSummary, EventInfo, HostStats, NewEvent, NewGroup, PushTarget, ClaimResult, FileReportInput, FileReportResult, GroupRecord, NewMessage, ProfileRecord, Store } from './store.js';
 
 /**
  * Firestore-backed store (admin credentials, so Firestore security rules do not apply here).
@@ -11,7 +11,14 @@ export class FirestoreStore implements Store {
 
   async getProfile(uid: string): Promise<ProfileRecord | null> {
     const snap = await this.db.doc(`users/${uid}`).get();
-    return snap.exists ? { username: snap.get('username') as string | undefined } : null;
+    return snap.exists
+      ? {
+          username: snap.get('username') as string | undefined,
+          verified: snap.get('verified') === true,
+          strikes: (snap.get('strikes') as number | undefined) ?? 0,
+          banned: snap.get('banned') === true,
+        }
+      : null;
   }
 
   async getGroup(groupId: string): Promise<GroupRecord | null> {
@@ -22,6 +29,8 @@ export class FirestoreStore implements Store {
       memberIds: (snap.get('memberIds') as string[]) ?? [],
       excludedUserIds: (snap.get('excludedUserIds') as string[]) ?? [],
       eventId: snap.get('eventId') as string | undefined,
+      eventName: snap.get('eventName') as string | undefined,
+      maxMembers: snap.get('maxMembers') as number | undefined,
     };
   }
 
@@ -177,7 +186,7 @@ export class FirestoreStore implements Store {
     const db = this.db;
     const ref = db.collection('events').doc();
     const batch = db.batch();
-    batch.set(ref, { ...e, interestCount: 0, isUgc: true });
+    batch.set(ref, { ...e, interestCount: 0, isUgc: true }); // includes hostTier
     batch.set(db.doc(`interests/${ref.id}_${e.createdBy}`), { eventId: ref.id, userId: e.createdBy });
     batch.set(db.doc(`eventStats/${ref.id}`), { interestCount: 1 });
     await batch.commit();
@@ -198,6 +207,13 @@ export class FirestoreStore implements Store {
       name: (ev.get('name') as string) ?? '',
       isUgc: ev.get('isUgc') === true,
       interestCount: (stats.get('interestCount') as number | undefined) ?? 0,
+      createdBy: ev.get('createdBy') as string | undefined,
+      time: ev.get('time') as string | undefined,
+      venue: ev.get('venue') as string | undefined,
+      lat: ev.get('lat') as number | undefined,
+      lng: ev.get('lng') as number | undefined,
+      cancelled: ev.get('cancelled') === true,
+      hidden: ev.get('hidden') === true,
     };
   }
 
@@ -212,5 +228,163 @@ export class FirestoreStore implements Store {
       createdAt: g.now,
     });
     return ref.id;
+  }
+
+  async getHostStats(uid: string, nowIso: string): Promise<HostStats> {
+    const snap = await this.db.collection('events').where('createdBy', '==', uid).get();
+    // ISO timestamps compare correctly as strings.
+    const past = snap.docs.filter((d) => typeof d.get('time') === 'string' && (d.get('time') as string) < nowIso).length;
+    return { eventsCreated: snap.size, pastEvents: past };
+  }
+
+  async addStrike(uid: string): Promise<void> {
+    await this.db.doc(`users/${uid}`).set({ strikes: FieldValue.increment(1) }, { merge: true });
+  }
+
+  async addPushToken(uid: string, token: string): Promise<void> {
+    const db = this.db;
+    // A device belongs to one account at a time: take the token away from anyone else who had it.
+    const others = await db.collection('users').where('pushTokens', 'array-contains', token).get();
+    for (const d of others.docs) {
+      if (d.id !== uid) await d.ref.update({ pushTokens: FieldValue.arrayRemove(token) });
+    }
+    await db.runTransaction(async (tx) => {
+      const ref = db.doc(`users/${uid}`);
+      const snap = await tx.get(ref);
+      const current = ((snap.get('pushTokens') as string[] | undefined) ?? []).filter((t) => t !== token);
+      tx.set(ref, { pushTokens: [...current, token].slice(-5) }, { merge: true });
+    });
+  }
+
+  async removePushToken(uid: string, token: string): Promise<void> {
+    await this.db.doc(`users/${uid}`).set({ pushTokens: FieldValue.arrayRemove(token) }, { merge: true });
+  }
+
+  async getPushTargets(uids: string[]): Promise<PushTarget[]> {
+    if (uids.length === 0) return [];
+    const snaps = await this.db.getAll(...uids.map((u) => this.db.doc(`users/${u}`)));
+    return snaps.flatMap((s) => ((s.get('pushTokens') as string[] | undefined) ?? []).map((token) => ({ uid: s.id, token })));
+  }
+
+  async blockersOf(senderId: string, recipientUids: string[]): Promise<string[]> {
+    if (recipientUids.length === 0) return [];
+    const snaps = await this.db.getAll(...recipientUids.map((r) => this.db.doc(`users/${r}/blocks/${senderId}`)));
+    return recipientUids.filter((_, i) => snaps[i]!.exists);
+  }
+
+  async updateEvent(eventId: string, patch: EventPatch, now: number): Promise<void> {
+    const data: Record<string, unknown> = { updatedAt: now };
+    for (const [k, v] of Object.entries(patch)) {
+      if (v === null) data[k] = FieldValue.delete();
+      else if (v !== undefined) data[k] = v;
+    }
+    await this.db.doc(`events/${eventId}`).update(data);
+  }
+
+  async cancelEvent(eventId: string, now: number): Promise<void> {
+    await this.db.doc(`events/${eventId}`).update({ cancelled: true, cancelledAt: now });
+  }
+
+  async getGroupsForEvent(eventId: string): Promise<GroupRecord[]> {
+    const snap = await this.db.collection('groups').where('eventId', '==', eventId).get();
+    return snap.docs.map((d) => ({
+      id: d.id,
+      memberIds: (d.get('memberIds') as string[]) ?? [],
+      excludedUserIds: (d.get('excludedUserIds') as string[]) ?? [],
+      eventId,
+      eventName: d.get('eventName') as string | undefined,
+    }));
+  }
+
+  // ---- moderation ----
+  async listReports(opts: { status: 'open' | 'resolved' | 'all'; limit: number }): Promise<ReportRow[]> {
+    // Newest first. Reports without a status count as open. Filtered in memory (a few hundred at most).
+    const snap = await this.db.collection('reports').orderBy('createdAt', 'desc').limit(500).get();
+    const rows = snap.docs.map((d): ReportRow => ({
+      id: d.id,
+      groupId: d.get('groupId') as string,
+      reporterId: d.get('reporterId') as string,
+      reportedUserId: d.get('reportedUserId') as string,
+      reportedName: (d.get('reportedName') as string) ?? '',
+      reason: d.get('reason') as string,
+      messageId: (d.get('messageId') as string | null) ?? null,
+      messageText: (d.get('messageText') as string | null) ?? null,
+      createdAt: d.get('createdAt') as number,
+      status: d.get('status') === 'resolved' ? 'resolved' : 'open',
+      ...(d.get('resolution') ? { resolution: d.get('resolution') as string } : {}),
+    }));
+    return rows.filter((r) => opts.status === 'all' || r.status === opts.status).slice(0, opts.limit);
+  }
+
+  async resolveReport(reportId: string, note: string, now: number): Promise<boolean> {
+    const ref = this.db.doc(`reports/${reportId}`);
+    if (!(await ref.get()).exists) return false;
+    await ref.update({ status: 'resolved', resolution: note, resolvedAt: now });
+    return true;
+  }
+
+  async findUidByUsername(name: string): Promise<string | null> {
+    const snap = await this.db.doc(`usernames/${name}`).get();
+    if (!snap.exists || snap.get('heldUntil') !== undefined) return null;
+    return (snap.get('ownerId') as string) ?? null;
+  }
+
+  async getUserSummary(uid: string): Promise<UserSummary> {
+    const db = this.db;
+    const [profile, groups, events, reports] = await Promise.all([
+      db.doc(`users/${uid}`).get(),
+      db.collection('groups').where('memberIds', 'array-contains', uid).get(),
+      db.collection('events').where('createdBy', '==', uid).get(),
+      db.collection('reports').where('reportedUserId', '==', uid).get(),
+    ]);
+    return {
+      uid,
+      ...(profile.get('username') ? { username: profile.get('username') as string } : {}),
+      verified: profile.get('verified') === true,
+      banned: profile.get('banned') === true,
+      strikes: (profile.get('strikes') as number | undefined) ?? 0,
+      groupIds: groups.docs.map((g) => g.id),
+      eventsCreated: events.size,
+      reportsAgainst: reports.size,
+      distinctReporters: new Set(reports.docs.map((r) => r.get('reporterId') as string)).size,
+    };
+  }
+
+  async setBanned(uid: string, banned: boolean): Promise<void> {
+    await this.db.doc(`users/${uid}`).set({ banned }, { merge: true });
+  }
+  async setVerified(uid: string, verified: boolean): Promise<void> {
+    await this.db.doc(`users/${uid}`).set({ verified }, { merge: true });
+  }
+  async clearStrikes(uid: string): Promise<void> {
+    await this.db.doc(`users/${uid}`).set({ strikes: 0 }, { merge: true });
+  }
+
+  async removeFromAllGroups(uid: string): Promise<number> {
+    const groups = await this.db.collection('groups').where('memberIds', 'array-contains', uid).get();
+    for (const g of groups.docs) {
+      await g.ref.update({ memberIds: FieldValue.arrayRemove(uid), memberCount: FieldValue.increment(-1) });
+    }
+    return groups.size;
+  }
+
+  async setEventHidden(eventId: string, hidden: boolean, reason: string, now: number): Promise<boolean> {
+    const ref = this.db.doc(`events/${eventId}`);
+    if (!(await ref.get()).exists) return false;
+    await ref.update(hidden ? { hidden: true, hiddenReason: reason, hiddenAt: now } : { hidden: false, hiddenReason: FieldValue.delete() });
+    return true;
+  }
+
+  async hideEventsBy(uid: string, reason: string, now: number): Promise<number> {
+    const snap = await this.db.collection('events').where('createdBy', '==', uid).get();
+    for (const d of snap.docs) await d.ref.update({ hidden: true, hiddenReason: reason, hiddenAt: now });
+    return snap.size;
+  }
+
+  async removeMessage(groupId: string, messageId: string): Promise<boolean> {
+    const ref = this.db.doc(`groups/${groupId}/messages/${messageId}`);
+    if (!(await ref.get()).exists) return false;
+    await ref.update({ text: '[removed by a moderator]', imageData: FieldValue.delete(), removedByModerator: true });
+    return true;
   }
 }
