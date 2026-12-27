@@ -1,14 +1,10 @@
-import { AppTextInput } from '@/components/AppTextInput';
-import { PrimaryButton } from '@/components/PrimaryButton';
-import { authErrorMessage, signUp } from '@/services/authService';
-import { useTheme } from '@/theme/ThemeProvider';
 import { useRouter } from 'expo-router';
-import { useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from "react-native-safe-area-context";
+import { useRef, useState } from 'react';
+import { View } from 'react-native';
+import { authErrorMessage, signUp } from '@/services/authService';
+import { ActionButton, Field, FormPage, Heading, TextLink } from '@/components/MeetEmUI';
 
 export default function SignUpScreen() {
-  const theme = useTheme();
   const router = useRouter();
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -16,6 +12,7 @@ export default function SignUpScreen() {
   const [confirm, setConfirm] = useState('');
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
+  const busy = useRef(false);
 
   function validate(): boolean {
     const next: Record<string, string> = {};
@@ -28,7 +25,8 @@ export default function SignUpScreen() {
   }
 
   async function handleContinue() {
-    if (!validate()) return;
+    if (busy.current || !validate()) return;
+    busy.current = true;
     setLoading(true);
     try {
       await signUp(email, password, name);
@@ -36,63 +34,26 @@ export default function SignUpScreen() {
     } catch (e) {
       setErrors({ email: authErrorMessage(e) });
     } finally {
+      busy.current = false;
       setLoading(false);
     }
   }
 
-  return (
-    <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
-      <ScrollView contentContainerStyle={styles.scroll}>
-        <Text style={[styles.eyebrow, { color: theme.primary }]}>NEW ACCOUNT</Text>
-        <Text style={[styles.title, { color: theme.text }]}>Create account</Text>
-        <Text style={[styles.subtitle, { color: theme.textMuted }]}>
-          Join MeetEm and find people near you.
-        </Text>
-        <View style={{ height: 24 }} />
-
-        <AppTextInput
-          label="Full name"
-          placeholder="Sarah Chen"
-          value={name}
-          onChangeText={setName}
-          error={errors.name}
-        />
-        <AppTextInput
-          label="Email address"
-          placeholder="you@example.com"
-          value={email}
-          onChangeText={setEmail}
-          autoCapitalize="none"
-          keyboardType="email-address"
-          error={errors.email}
-        />
-        <AppTextInput
-          label="Password"
-          placeholder="At least 8 characters"
-          value={password}
-          onChangeText={setPassword}
-          secureTextEntry
-          error={errors.password}
-        />
-        <AppTextInput
-          label="Confirm password"
-          value={confirm}
-          onChangeText={setConfirm}
-          secureTextEntry
-          error={errors.confirm}
-        />
-
-        <View style={{ height: 12 }} />
-        <PrimaryButton label="Continue →" onPress={handleContinue} loading={loading} />
-      </ScrollView>
-    </SafeAreaView>
-  );
+  return <FormPage onBack={() => router.back()} disabled={loading}>
+    <Heading title="Find your people." subtitle="Create your MeetEm account to get started." />
+    <Field label="Full name" placeholder="Your name" icon="person-outline" value={name}
+      onChangeText={setName} error={errors.name} editable={!loading} autoCapitalize="words" />
+    <Field label="Email address" placeholder="you@example.com" icon="mail-outline" value={email}
+      onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" autoCorrect={false}
+      error={errors.email} editable={!loading} />
+    <Field label="Password" placeholder="At least 8 characters" icon="lock-closed-outline"
+      value={password} onChangeText={setPassword} secureTextEntry autoCapitalize="none" autoCorrect={false} error={errors.password} editable={!loading} />
+    <Field label="Confirm password" placeholder="Re-enter your password" icon="lock-closed-outline"
+      value={confirm} onChangeText={setConfirm} secureTextEntry autoCapitalize="none" autoCorrect={false} error={errors.confirm} editable={!loading}
+      onSubmitEditing={handleContinue} returnKeyType="go" />
+    <View style={{ marginTop: 10, gap: 5 }}>
+      <ActionButton label="Continue" icon="arrow-forward" onPress={handleContinue} loading={loading} />
+      {!loading && <TextLink onPress={() => router.push('/login')}>Already have an account? Log in</TextLink>}
+    </View>
+  </FormPage>;
 }
-
-const styles = StyleSheet.create({
-  container: { flex: 1 },
-  scroll: { paddingHorizontal: 24, paddingTop: 24, paddingBottom: 40 },
-  eyebrow: { fontSize: 12, fontWeight: '700', letterSpacing: 0.6, marginBottom: 8 },
-  title: { fontSize: 28, fontWeight: '700' },
-  subtitle: { fontSize: 14, marginTop: 4 },
-});

@@ -1,123 +1,153 @@
+import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
-  Animated,
-  Image,
-  PanResponder,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
+  ActivityIndicator, Alert, Animated, Image, PanResponder, Pressable,
+  ScrollView, StyleSheet, Text, View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { PrimaryButton } from '@/components/PrimaryButton';
+import { ActionButton, Notice, useMeetEmColors, type MeetEmIcon } from '@/components/MeetEmUI';
+import { hasAcknowledgedSafetyTips, SafetyTipsModal } from '@/components/safety/SafetyTipsModal';
 import { categoryMeta } from '@/data/categories';
 import { eventImage } from '@/data/categoryImages';
 import { formatEventTime } from '@/data/eventFilters';
 import { nextStart, scheduleLabel } from '@/data/eventTime';
 import { useEvents, useMyInterests } from '@/hooks/useEvents';
+import { friendlyError } from '@/services/api';
 import { currentUserId } from '@/services/currentUser';
 import { toggleInterest } from '@/services/eventService';
 import { canCreateGroup, INTEREST_THRESHOLD } from '@/services/groupEligibility';
 import { createGroup, joinGroup, subscribeToGroupsForEvent } from '@/services/groupService';
-import { useTheme } from '@/theme/ThemeProvider';
-import { Group, GROUP_CAPACITY, GROUP_MIN_SIZE, groupLimit } from '@/types/models';
+import { GROUP_CAPACITY, GROUP_MIN_SIZE, groupLimit, type Group } from '@/types/models';
 
 function asId(value: string | string[] | undefined): string {
   if (Array.isArray(value)) return value[0] ?? '';
   return value ?? '';
 }
 
-// Sheet background opacity: slightly see-through so the map shows faintly behind it.
-const SHEET_ALPHA = 'EB'; // ~92%
+function DetailRow({ icon, label, value, detail }: {
+  icon: MeetEmIcon;
+  label: string;
+  value: string;
+  detail?: string;
+}) {
+  const c = useMeetEmColors();
+  return (
+    <View style={s.detailRow}>
+      <View style={[s.detailIcon, { backgroundColor: c.soft }]}>
+        <Ionicons name={icon} size={21} color={c.accent} />
+      </View>
+      <View style={s.detailCopy}>
+        <Text style={[s.detailLabel, { color: c.muted }]}>{label}</Text>
+        <Text style={[s.detailValue, { color: c.text }]}>{value}</Text>
+        {!!detail && <Text style={[s.detailLabel, { color: c.muted }]}>{detail}</Text>}
+      </View>
+    </View>
+  );
+}
 
 export default function EventDetailScreen() {
-  const { id: rawId } = useLocalSearchParams<{ id: string }>();
-  const id = asId(rawId);
-  const theme = useTheme();
+  const c = useMeetEmColors();
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { id: rawId } = useLocalSearchParams<{ id: string }>();
+  const id = asId(rawId);
   const events = useEvents();
-  const event = events.find((e) => e.id === id);
+  const event = events.find(e => e.id === id);
   const myInterests = useMyInterests();
   const uid = currentUserId();
 
-  // Optimistic interest: flip the button instantly, then let the live Firestore value take over.
+  const [tipsAction, setTipsAction] = useState<(() => void) | null>(null);
+  const checkingTipsRef = useRef(false);
+  const pendingRef = useRef<string | null>(null);
+  const interestRef = useRef(false);
+
   const serverInterested = myInterests.has(id);
   const [optimistic, setOptimistic] = useState<boolean | null>(null);
   const [interestError, setInterestError] = useState('');
+  const [interestBusy, setInterestBusy] = useState(false);
   const interested = optimistic ?? serverInterested;
+
   useEffect(() => {
     if (optimistic !== null && optimistic === serverInterested) setOptimistic(null);
   }, [optimistic, serverInterested]);
 
-  const [groupSize, setGroupSize] = useState(10);
+  const [groupSize, setGroupSize] = useState(
+    Math.max(GROUP_MIN_SIZE, Math.min(GROUP_CAPACITY, 10)),
+  );
   const [groups, setGroups] = useState<Group[]>([]);
   const [loadingGroups, setLoadingGroups] = useState(true);
   const [pendingGroupId, setPendingGroupId] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!event) {
-      setLoadingGroups(false);
-      return;
-    }
+    setGroups([]);
+    setLoadingGroups(!!event);
+    if (!event) return;
     return subscribeToGroupsForEvent(event.id, (g) => {
       setGroups(g);
       setLoadingGroups(false);
     });
   }, [event?.id]);
 
-  // Drag the handle area down to dismiss.
+  // Only the handle initiates drag-to-dismiss; scrolling the content remains independent.
   const dragY = useRef(new Animated.Value(0)).current;
-  const pan = useRef(
-    PanResponder.create({
-      onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dy) > 4,
-      onPanResponderMove: (_, g) => g.dy > 0 && dragY.setValue(g.dy),
-      onPanResponderRelease: (_, g) => {
-        if (g.dy > 100 || g.vy > 0.8) router.back();
-        else Animated.spring(dragY, { toValue: 0, useNativeDriver: true }).start();
-      },
-    }),
-  ).current;
+  const pan = useRef(PanResponder.create({
+    onMoveShouldSetPanResponder: (_, g) => g.dy > 4 && Math.abs(g.dy) > Math.abs(g.dx),
+    onPanResponderMove: (_, g) => dragY.setValue(Math.max(0, g.dy)),
+    onPanResponderRelease: (_, g) => {
+      if (g.dy > 100 || g.vy > 0.8) router.back();
+      else Animated.spring(dragY, { toValue: 0, useNativeDriver: true }).start();
+    },
+    onPanResponderTerminate: () => {
+      Animated.spring(dragY, { toValue: 0, useNativeDriver: true }).start();
+    },
+  })).current;
 
   const sheetStyle = [
-    styles.sheet,
-    { backgroundColor: theme.surface + SHEET_ALPHA, paddingBottom: Math.max(insets.bottom, 16) },
+    s.sheet,
+    { backgroundColor: c.background, paddingBottom: Math.max(insets.bottom, 16) },
     { transform: [{ translateY: dragY }] },
   ];
 
-  const header = (
-    <View {...pan.panHandlers} style={styles.handleArea}>
-      <View style={[styles.handle, { backgroundColor: theme.border }]} />
+  const header = <View style={[s.sheetHeader, { borderBottomColor: c.border }]}>
+    <View {...pan.panHandlers} style={s.handleArea}>
+      <View style={[s.handle, { backgroundColor: c.muted }]} />
     </View>
-  );
+    <Pressable accessibilityRole="button" accessibilityLabel="Close event details"
+      onPress={() => router.back()}
+      style={({ pressed }) => [s.closeButton, { backgroundColor: pressed ? c.pressed : c.soft }]}>
+      <Ionicons name="close" size={23} color={c.accent} />
+    </Pressable>
+  </View>;
 
-  if (!event) {
-    return (
-      <View style={styles.root}>
-        <Pressable style={styles.backdrop} onPress={() => router.back()} />
-        <Animated.View style={sheetStyle}>
-          {header}
-          <Text style={{ color: theme.text, padding: 24 }}>Event not found.</Text>
-        </Animated.View>
+  if (!event) return <View style={s.root}>
+    <Pressable accessibilityLabel="Close event details" style={s.backdrop} onPress={() => router.back()} />
+    <Animated.View style={sheetStyle}>
+      {header}
+      <View style={s.unavailable}>
+        <Ionicons name="location-outline" size={40} color={c.accent} />
+        <Text style={[s.sectionTitle, { color: c.text }]}>Event not found</Text>
+        <Text style={[s.bodyText, { color: c.muted }]}>This event is not currently available.</Text>
+        <ActionButton label="Back to explore" onPress={() => router.back()} />
       </View>
-    );
-  }
+    </Animated.View>
+  </View>;
 
   const ev = event;
-  const myGroup = groups.find((g) => g.memberIds.includes(uid));
+  const myGroup = groups.find(g => g.memberIds.includes(uid));
   const eligible = canCreateGroup(ev);
-  const allFull = groups.length > 0 && groups.every((g) => g.memberCount >= groupLimit(g));
-  // Show the count that matches what the button says right now.
-  const shownCount = ev.interestCount + (optimistic !== null && optimistic !== serverInterested ? (optimistic ? 1 : -1) : 0);
+  const allFull = groups.length > 0 && groups.every(g => g.memberCount >= groupLimit(g));
+  const shownCount = Math.max(0, ev.interestCount +
+    (optimistic !== null && optimistic !== serverInterested ? (optimistic ? 1 : -1) : 0));
   const cat = categoryMeta(ev.category);
+  const groupBusy = pendingGroupId !== null || !!tipsAction;
 
   async function handleToggleInterest() {
-    const next = !interested;
-    setOptimistic(next);
+    if (interestRef.current) return;
+    interestRef.current = true;
+    setInterestBusy(true);
+    setOptimistic(!interested);
     setInterestError('');
     try {
       await toggleInterest(ev.id, uid);
@@ -125,227 +155,304 @@ export default function EventDetailScreen() {
       console.warn('toggleInterest failed', e);
       setOptimistic(null);
       setInterestError("Couldn't save that. Check your connection and try again.");
+    } finally {
+      interestRef.current = false;
+      setInterestBusy(false);
     }
   }
 
-  async function handleTapGroup(group: Group) {
-    setPendingGroupId(group.id);
-    const joined = await joinGroup(group.id, uid);
-    setPendingGroupId(null);
-    if (joined) router.push({ pathname: '/group/[id]', params: { id: group.id } });
+  // First-time join/create actions still require the existing safety acknowledgement.
+  async function withSafetyTips(action: () => void) {
+    if (checkingTipsRef.current || pendingRef.current || tipsAction) return;
+    checkingTipsRef.current = true;
+    try {
+      if (await hasAcknowledgedSafetyTips()) action();
+      else setTipsAction(() => action);
+    } catch (e) {
+      Alert.alert('Could not check safety tips', friendlyError(e, 'Please try again.'));
+    } finally {
+      checkingTipsRef.current = false;
+    }
   }
 
-  async function handleCreate() {
-    setPendingGroupId('create');
-    const groupId = await createGroup(ev.id, ev.name, uid, groupSize);
-    setPendingGroupId(null);
-    if (groupId) router.push({ pathname: '/group/[id]', params: { id: groupId } });
+  function handleTapGroup(group: Group) {
+    void withSafetyTips(() => { void doJoin(group); });
   }
+
+  async function doJoin(group: Group) {
+    if (pendingRef.current) return;
+    pendingRef.current = group.id;
+    setPendingGroupId(group.id);
+    try {
+      const joined = await joinGroup(group.id, uid);
+      if (joined) router.push({ pathname: '/group/[id]', params: { id: group.id } });
+      else Alert.alert("Couldn't join", 'This group is full, or you are not able to join it.');
+    } catch (e) {
+      console.warn('joinGroup failed', e);
+      Alert.alert("Couldn't join", 'Something went wrong. Please try again.');
+    } finally {
+      pendingRef.current = null;
+      setPendingGroupId(null);
+    }
+  }
+
+  function handleCreate() {
+    void withSafetyTips(() => { void doCreate(); });
+  }
+
+  async function doCreate() {
+    if (pendingRef.current) return;
+    pendingRef.current = 'create';
+    setPendingGroupId('create');
+    try {
+      const groupId = await createGroup(ev.id, ev.name, groupSize);
+      if (groupId) router.push({ pathname: '/group/[id]', params: { id: groupId } });
+    } catch (e) {
+      console.warn('createGroup failed', e);
+      Alert.alert("Couldn't create the group", friendlyError(e, 'Something went wrong. Please try again.'));
+    } finally {
+      pendingRef.current = null;
+      setPendingGroupId(null);
+    }
+  }
+
+  const timeLabel = ev.schedule ? scheduleLabel(ev.schedule) : formatEventTime(ev);
+  const nextLabel = ev.schedule
+    ? 'Next: ' + new Date(nextStart(ev)).toLocaleString([], {
+      weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+    })
+    : undefined;
 
   return (
-    <View style={styles.root}>
-      <Pressable style={styles.backdrop} onPress={() => router.back()} />
+    <View style={s.root}>
+      <Pressable accessibilityLabel="Dismiss event details" style={s.backdrop} onPress={() => router.back()} />
       <Animated.View style={sheetStyle}>
         {header}
-        <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-          <Image source={eventImage(ev)} style={styles.hero} resizeMode="cover" />
+        <ScrollView contentContainerStyle={s.content} showsVerticalScrollIndicator={false}>
+          <Image source={eventImage(ev)} style={[s.hero, { backgroundColor: c.soft }]}
+            resizeMode="cover" accessibilityLabel="Event cover" />
 
-          {ev.isUgc ? (
-            <View style={[styles.badge, { backgroundColor: theme.primary + '1F' }]}>
-              <Text style={{ color: theme.primary, fontSize: 11, fontWeight: '700' }}>COMMUNITY EVENT</Text>
+          <View style={s.tags}>
+            <View style={[s.tag, { backgroundColor: c.soft }]}>
+              <Text style={[s.tagText, { color: c.accent }]}>{cat.label}</Text>
             </View>
-          ) : null}
-          <Text style={[styles.title, { color: theme.text }]}>{ev.name}</Text>
-          <Text style={{ color: theme.textMuted, marginTop: 6 }}>
-            {cat.emoji} {cat.label}
-          </Text>
-          <Text style={{ color: theme.textMuted, marginTop: 4 }}>
-            {ev.schedule
-              ? `${scheduleLabel(ev.schedule)}\nNext: ${new Date(nextStart(ev)).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`
-              : formatEventTime(ev)}
-          </Text>
-          {ev.venue ? <Text style={{ color: theme.textMuted, marginTop: 4 }}>📍 {ev.venue}</Text> : null}
-          {ev.description ? <Text style={{ color: theme.text, marginTop: 12 }}>{ev.description}</Text> : null}
+            {ev.isUgc && <View style={[s.tag, { borderWidth: 1, borderColor: c.border }]}>
+              <Ionicons name="people-outline" size={14} color={c.accent} />
+              <Text style={[s.tagText, { color: c.accent }]}>Community event</Text>
+            </View>}
+          </View>
+          <Text accessibilityRole="header" style={[s.title, { color: c.text }]}>{ev.name}</Text>
 
-          <View style={styles.interestRow}>
-            <Text style={{ color: theme.text, fontSize: 16, fontWeight: '600', flex: 1 }}>{shownCount} interested</Text>
-            <Pressable
-              onPress={handleToggleInterest}
-              style={[
-                styles.interestButton,
-                interested
-                  ? { backgroundColor: theme.primary, borderColor: theme.primary }
-                  : { borderColor: theme.border },
-              ]}
-            >
-              <Text style={{ color: interested ? theme.onPrimary : theme.text, fontWeight: '600' }}>
-                {interested ? '♥ Interested' : '♡ Mark interest'}
+          <View style={[s.detailCard, { backgroundColor: c.surface, borderColor: c.border }]}>
+            <DetailRow icon="calendar-outline" label="Date & time" value={timeLabel} detail={nextLabel} />
+            {!!ev.venue && <>
+              <View style={[s.cardDivider, { backgroundColor: c.border }]} />
+              <DetailRow icon="location-outline" label="Location" value={ev.venue} />
+            </>}
+          </View>
+
+          {!!ev.description && <View style={s.section}>
+            <Text accessibilityRole="header" style={[s.sectionTitle, { color: c.text }]}>About this event</Text>
+            <Text style={[s.bodyText, { color: c.muted }]}>{ev.description}</Text>
+          </View>}
+
+          <View style={[s.interestCard, { backgroundColor: c.soft }]}>
+            <View style={s.interestCopy}>
+              <Ionicons name="people-outline" size={22} color={c.accent} />
+              <Text style={[s.interestCount, { color: c.text }]}>{shownCount} interested</Text>
+            </View>
+            <Pressable accessibilityRole="button" accessibilityLabel={interested ? 'Remove interest' : 'Mark interest'}
+              accessibilityState={{ selected: interested, busy: interestBusy, disabled: interestBusy }}
+              onPress={handleToggleInterest} disabled={interestBusy}
+              style={({ pressed }) => [s.interestButton, {
+                backgroundColor: interested ? c.primary : c.surface,
+                borderColor: interested ? c.primary : c.border
+              }, pressed && { opacity: 0.75 }]}>
+              {interestBusy ? <ActivityIndicator color={interested ? c.onPrimary : c.accent} size="small" /> :
+                <Ionicons name={interested ? 'heart' : 'heart-outline'} size={19}
+                  color={interested ? c.onPrimary : c.accent} />}
+              <Text style={[s.interestLabel, { color: interested ? c.onPrimary : c.accent }]}>
+                {interested ? 'Interested' : 'Mark interest'}
               </Text>
             </Pressable>
           </View>
-          {interestError ? <Text style={{ color: theme.error, marginTop: 8, fontSize: 13 }}>{interestError}</Text> : null}
+          {!!interestError && <Notice danger icon="alert-circle-outline">{interestError}</Notice>}
 
-          {ev.isUgc && !eligible ? (
-            <Text style={{ color: theme.textMuted, fontSize: 13, marginTop: 8 }}>
-              Needs {INTEREST_THRESHOLD}+ interested before a group can be created.
-            </Text>
-          ) : null}
+          {ev.isUgc && !eligible && (
+            <Notice icon="people-outline">Needs {INTEREST_THRESHOLD}+ interested before a group can be created.</Notice>
+          )}
 
-          <View style={[styles.divider, { backgroundColor: theme.border }]} />
+          <View style={[s.divider, { backgroundColor: c.border }]} />
+          <Text accessibilityRole="header" style={[s.sectionTitle, { color: c.text }]}>Groups</Text>
 
           {loadingGroups ? (
-            <ActivityIndicator color={theme.primary} style={{ marginTop: 4 }} />
+            <ActivityIndicator color={c.accent} style={{ marginVertical: 24 }} />
           ) : myGroup ? (
-            // Already in a group for this event: one clear way into the chat.
-            <PrimaryButton
-              label="Open messages"
-              onPress={() => router.push({ pathname: '/group/[id]', params: { id: myGroup.id } })}
-            />
+            <View style={[s.myGroup, { backgroundColor: c.surface, borderColor: c.border }]}>
+              <View style={[s.detailIcon, { backgroundColor: c.soft }]}>
+                <Ionicons name="chatbubbles-outline" size={22} color={c.accent} />
+              </View>
+              <View style={{ flex: 1, gap: 4 }}>
+                <Text style={[s.detailValue, { color: c.text }]}>You're in a group</Text>
+                <Text style={[s.detailLabel, { color: c.muted }]}>{myGroup.memberCount} {myGroup.memberCount === 1 ? 'member' : 'members'}</Text>
+              </View>
+              <Pressable accessibilityRole="button" accessibilityLabel="Open group messages"
+                onPress={() => router.push({ pathname: '/group/[id]', params: { id: myGroup.id } })}
+                style={({ pressed }) => [s.smallAction, { backgroundColor: c.primary }, pressed && { opacity: 0.75 }]}>
+                <Text style={{ color: c.onPrimary, fontWeight: '700', fontSize: 13 }}>Open chat</Text>
+                <Ionicons name="arrow-forward" size={16} color={c.onPrimary} />
+              </Pressable>
+            </View>
           ) : (
             <>
-              <Text style={[styles.sectionTitle, { color: theme.text }]}>Groups</Text>
-              {groups.length === 0 ? (
-                <Text style={{ color: theme.textMuted, marginTop: 4 }}>
-                  {eligible
-                    ? 'No groups yet. Be the first to start one.'
-                    : 'No groups yet. Once enough people are interested, anyone can start one.'}
-                </Text>
-              ) : (
-                groups.map((group) => (
-                  <GroupTile
-                    key={group.id}
-                    group={group}
-                    uid={uid}
-                    pending={pendingGroupId === group.id}
-                    onPress={() => handleTapGroup(group)}
-                  />
-                ))
+              {groups.length === 0 ? <View style={[s.emptyGroups, { backgroundColor: c.surface, borderColor: c.border }]}>
+                <View style={[s.detailIcon, { backgroundColor: c.soft }]}>
+                  <Ionicons name="people-outline" size={22} color={c.accent} />
+                </View>
+                <View style={{ flex: 1, gap: 4 }}>
+                  <Text style={[s.detailValue, { color: c.text }]}>No groups yet</Text>
+                  <Text style={[s.bodyText, { color: c.muted }]}>
+                    {eligible ? 'Be the first to start one.' : 'A group can open once enough people are interested.'}
+                  </Text>
+                </View>
+              </View> : (
+                <View style={s.groupList}>
+                  {groups.map(group => (
+                    <GroupTile key={group.id} group={group} uid={uid}
+                      pending={pendingGroupId === group.id} disabled={groupBusy}
+                      onPress={() => handleTapGroup(group)} />
+                  ))}
+                </View>
               )}
 
-              {eligible && (groups.length === 0 || allFull) ? (
-                <>
-                  <View style={styles.sizeRow}>
-                    <View style={{ flex: 1 }}>
-                      <Text style={{ color: theme.text, fontWeight: '600' }}>Group size</Text>
-                      <Text style={{ color: theme.textMuted, fontSize: 12 }}>
-                        Smaller groups feel more personal (2–{GROUP_CAPACITY})
+              {eligible && (groups.length === 0 || allFull) && (
+                <View style={[s.createCard, { backgroundColor: c.surface, borderColor: c.border }]}>
+                  <View style={s.sizeRow}>
+                    <View style={{ flex: 1, gap: 4 }}>
+                      <Text style={[s.detailValue, { color: c.text }]}>Group size</Text>
+                      <Text style={[s.detailLabel, { color: c.muted }]}>
+                        {GROUP_MIN_SIZE}–{GROUP_CAPACITY} members
                       </Text>
                     </View>
-                    <Pressable
-                      onPress={() => setGroupSize((n) => Math.max(GROUP_MIN_SIZE, n - 1))}
-                      style={[styles.stepper, { borderColor: theme.border }]}
-                    >
-                      <Text style={{ color: theme.text, fontSize: 18 }}>−</Text>
+                    <Pressable accessibilityRole="button" accessibilityLabel="Decrease group size"
+                      disabled={groupBusy || groupSize <= GROUP_MIN_SIZE}
+                      onPress={() => setGroupSize(n => Math.max(GROUP_MIN_SIZE, n - 1))}
+                      style={[s.stepper, { backgroundColor: c.soft },
+                      (groupBusy || groupSize <= GROUP_MIN_SIZE) && s.disabled]}>
+                      <Ionicons name="remove" size={22} color={c.accent} />
                     </Pressable>
-                    <Text style={{ color: theme.text, fontWeight: '700', fontSize: 18, width: 32, textAlign: 'center' }}>
-                      {groupSize}
-                    </Text>
-                    <Pressable
-                      onPress={() => setGroupSize((n) => Math.min(GROUP_CAPACITY, n + 1))}
-                      style={[styles.stepper, { borderColor: theme.border }]}
-                    >
-                      <Text style={{ color: theme.text, fontSize: 18 }}>+</Text>
+                    <Text style={[s.sizeValue, { color: c.text }]}>{groupSize}</Text>
+                    <Pressable accessibilityRole="button" accessibilityLabel="Increase group size"
+                      disabled={groupBusy || groupSize >= GROUP_CAPACITY}
+                      onPress={() => setGroupSize(n => Math.min(GROUP_CAPACITY, n + 1))}
+                      style={[s.stepper, { backgroundColor: c.soft },
+                      (groupBusy || groupSize >= GROUP_CAPACITY) && s.disabled]}>
+                      <Ionicons name="add" size={22} color={c.accent} />
                     </Pressable>
                   </View>
-                  <Pressable onPress={handleCreate} style={[styles.createButton, { borderColor: theme.primary }]}>
-                    {pendingGroupId === 'create' ? (
-                      <ActivityIndicator color={theme.primary} />
-                    ) : (
-                      <Text style={{ color: theme.primary, fontWeight: '600' }}>
-                        {groups.length === 0 ? '+ Create a group' : '+ Start a new group'}
-                      </Text>
-                    )}
-                  </Pressable>
-                </>
-              ) : null}
+                  <ActionButton label={groups.length === 0 ? 'Create a group' : 'Start a new group'}
+                    icon="add" onPress={handleCreate} loading={pendingGroupId === 'create'} disabled={groupBusy} />
+                </View>
+              )}
             </>
           )}
         </ScrollView>
       </Animated.View>
+
+      <SafetyTipsModal
+        inline
+        visible={!!tipsAction}
+        onCancel={() => setTipsAction(null)}
+        onConfirm={() => {
+          const run = tipsAction;
+          setTipsAction(null);
+          run?.();
+        }}
+      />
     </View>
   );
 }
 
-function GroupTile({
-  group,
-  uid,
-  pending,
-  onPress,
-}: {
-  group: Group;
-  uid: string;
-  pending: boolean;
-  onPress: () => void;
+function GroupTile({ group, uid, pending, disabled, onPress }: {
+  group: Group; uid: string; pending: boolean; disabled: boolean; onPress: () => void;
 }) {
-  const theme = useTheme();
+  const c = useMeetEmColors();
   const isExcluded = group.excludedUserIds.includes(uid);
   const limit = groupLimit(group);
   const isFull = group.memberCount >= limit;
-  const canTap = !isFull && !isExcluded;
+  const canTap = !isFull && !isExcluded && !disabled && !pending;
+  const progress = limit > 0 ? Math.min(100, Math.max(0, group.memberCount / limit * 100)) : 0;
 
   return (
-    <Pressable onPress={canTap ? onPress : undefined} style={[styles.groupTile, { borderColor: theme.border }]}>
-      <Text style={{ color: theme.text, flex: 1 }}>
-        {group.memberCount}/{limit} members
-      </Text>
-      {pending ? (
-        <ActivityIndicator color={theme.primary} size="small" />
-      ) : isExcluded ? (
-        <Text style={{ color: theme.textMuted }}>Left</Text>
-      ) : isFull ? (
-        <Text style={{ color: theme.textMuted }}>Full</Text>
-      ) : (
-        <Text style={{ color: theme.primary, fontWeight: '600' }}>Join</Text>
-      )}
+    <Pressable accessibilityRole="button"
+      accessibilityLabel={`${group.memberCount} of ${limit} members, ${isExcluded ? 'Left' : isFull ? 'Full' : 'Join group'}`}
+      accessibilityState={{ disabled: !canTap, busy: pending }}
+      disabled={!canTap} onPress={onPress}
+      style={({ pressed }) => [s.groupTile, { backgroundColor: pressed ? c.pressed : c.surface, borderColor: c.border }]}>
+      <View style={[s.detailIcon, { backgroundColor: c.soft }]}>
+        <Ionicons name="people-outline" size={21} color={c.accent} />
+      </View>
+      <View style={{ flex: 1, gap: 8 }}>
+        <Text style={[s.detailValue, { color: c.text }]}>{group.memberCount}/{limit} members</Text>
+        <View style={[s.progressTrack, { backgroundColor: c.soft }]}>
+          <View style={[s.progressFill, { backgroundColor: c.accent, width: `${progress}%` }]} />
+        </View>
+      </View>
+      {pending ? <ActivityIndicator color={c.accent} size="small" /> :
+        isExcluded || isFull ? <Text style={[s.groupStatus, { color: c.muted }]}>{isExcluded ? 'Left' : 'Full'}</Text> :
+          <View style={[s.smallAction, { backgroundColor: c.primary }, disabled && s.disabled]}>
+            <Text style={{ color: c.onPrimary, fontWeight: '700', fontSize: 13 }}>Join</Text>
+            <Ionicons name="arrow-forward" size={15} color={c.onPrimary} />
+          </View>}
     </Pressable>
   );
 }
 
-const styles = StyleSheet.create({
+const s = StyleSheet.create({
   root: { flex: 1, justifyContent: 'flex-end' },
-  backdrop: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.25)' },
+  backdrop: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(12,25,18,0.34)' },
   sheet: {
-    maxHeight: '82%',
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
-    shadowColor: '#000',
-    shadowOpacity: 0.25,
-    shadowRadius: 16,
-    shadowOffset: { width: 0, height: -4 },
-    elevation: 16,
+    maxHeight: '88%', borderTopLeftRadius: 28, borderTopRightRadius: 28, elevation: 16,
+    shadowColor: '#000', shadowOpacity: 0.2, shadowRadius: 16, shadowOffset: { width: 0, height: -4 }
   },
-  handleArea: { alignItems: 'center', paddingTop: 10, paddingBottom: 10 },
-  handle: { width: 44, height: 5, borderRadius: 3 },
-  content: { paddingHorizontal: 20, paddingBottom: 8 },
-  hero: { width: '100%', height: 150, borderRadius: 16, marginBottom: 14 },
-  badge: { alignSelf: 'flex-start', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 20, marginBottom: 8 },
-  title: { fontSize: 24, fontWeight: '700' },
-  interestRow: { flexDirection: 'row', alignItems: 'center', marginTop: 20 },
-  interestButton: {
-    borderWidth: 1.5,
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    height: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  divider: { height: 1, marginVertical: 18 },
-  sectionTitle: { fontSize: 18, fontWeight: '700', marginBottom: 4 },
-  groupTile: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 12,
-    paddingHorizontal: 4,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  sizeRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 16 },
-  stepper: { width: 36, height: 36, borderRadius: 18, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
-  createButton: {
-    marginTop: 16,
-    height: 48,
-    borderWidth: 1.5,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
+  sheetHeader: { flexDirection: 'row', alignItems: 'center', minHeight: 49, paddingHorizontal: 17 },
+  handleArea: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 16, marginLeft: 38 },
+  handle: { width: 42, height: 5, borderRadius: 3, opacity: 0.55 },
+  closeButton: { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center' },
+  content: { paddingHorizontal: 20, paddingTop: 8, paddingBottom: 16, gap: 16 },
+  hero: { width: '100%', height: 195, borderRadius: 21 },
+  tags: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 1 },
+  tag: { minHeight: 29, borderRadius: 15, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 5, paddingHorizontal: 10 },
+  tagText: { fontSize: 12, fontWeight: '700' },
+  title: { fontSize: 29, fontWeight: '800', lineHeight: 35, letterSpacing: -0.7, marginTop: -7 },
+  detailCard: { borderWidth: 1, borderRadius: 18, paddingHorizontal: 14, overflow: 'hidden' },
+  detailRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 11, paddingVertical: 14 },
+  detailIcon: { width: 43, height: 43, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
+  detailCopy: { flex: 1, gap: 4 },
+  detailLabel: { fontSize: 12, lineHeight: 17 },
+  detailValue: { fontSize: 15, fontWeight: '700', lineHeight: 20 },
+  cardDivider: { height: StyleSheet.hairlineWidth, marginLeft: 54 },
+  section: { gap: 8 },
+  sectionTitle: { fontSize: 19, fontWeight: '800', letterSpacing: -0.3 },
+  bodyText: { fontSize: 14, lineHeight: 21 },
+  interestCard: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 12, padding: 13, borderRadius: 19 },
+  interestCopy: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 7, minWidth: 100 },
+  interestCount: { fontSize: 14, fontWeight: '700', flexShrink: 1 },
+  interestButton: { borderRadius: 23, borderWidth: 1, minHeight: 44, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  interestLabel: { fontSize: 13, fontWeight: '700' },
+  divider: { height: StyleSheet.hairlineWidth, marginVertical: 3 },
+  myGroup: { flexDirection: 'row', flexWrap: 'wrap', gap: 11, alignItems: 'center', borderWidth: 1, borderRadius: 18, padding: 13 },
+  emptyGroups: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 13, borderWidth: 1, borderRadius: 18 },
+  groupList: { gap: 9 },
+  groupTile: { flexDirection: 'row', alignItems: 'center', gap: 11, padding: 13, borderWidth: 1, borderRadius: 17 },
+  progressTrack: { height: 5, borderRadius: 3, overflow: 'hidden' },
+  progressFill: { height: '100%', borderRadius: 3 },
+  groupStatus: { fontSize: 13, fontWeight: '600', paddingHorizontal: 9 },
+  smallAction: { flexDirection: 'row', gap: 5, alignItems: 'center', justifyContent: 'center', minHeight: 40, paddingHorizontal: 12, borderRadius: 20 },
+  createCard: { borderWidth: 1, borderRadius: 18, padding: 13, gap: 14 },
+  sizeRow: { flexDirection: 'row', alignItems: 'center', gap: 7 },
+  stepper: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
+  sizeValue: { minWidth: 28, textAlign: 'center', fontSize: 19, fontWeight: '800' },
+  disabled: { opacity: 0.45 },
+  unavailable: { paddingHorizontal: 24, paddingVertical: 22, gap: 13 },
 });

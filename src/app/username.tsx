@@ -1,79 +1,61 @@
-import { AppTextInput } from '@/components/AppTextInput';
-import { PrimaryButton } from '@/components/PrimaryButton';
-import { authErrorMessage, setUsername as saveUsername } from '@/services/authService';
-import { useTheme } from '@/theme/ThemeProvider';
 import { useRouter } from 'expo-router';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from "react-native-safe-area-context";
+import { friendlyError } from '@/services/api';
+import { setUsername as saveUsername } from '@/services/authService';
+import { auth } from '@/services/firebase';
+import { ActionButton, Field, FormPage, Heading, Notice, useMeetEmColors } from '@/components/MeetEmUI';
 
 export default function UsernamePickScreen() {
-  const theme = useTheme();
+  const c = useMeetEmColors();
   const router = useRouter();
-  const [username, setUsername] = useState('');
+  const [username, setUsername] = useState(() =>
+    (auth?.currentUser?.displayName ?? '').toLowerCase().replace(/[^a-z0-9_.]/g, '').slice(0, 20),
+  );
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const busy = useRef(false);
+  const clean = username.trim().replace(/^@/, '');
 
   async function handleContinue() {
-    const clean = username.trim().replace(/^@/, '');
-    if (clean.length < 3) {
-      setError('Username must be at least 3 characters');
+    if (busy.current) return;
+    if (!/^[a-zA-Z0-9_.]{3,20}$/.test(clean)) {
+      setError('Use 3-20 characters: letters, numbers, "_" or ".".');
       return;
     }
+    busy.current = true;
     setLoading(true);
     try {
+      setError('');
       await saveUsername(clean);
       router.push('/success');
     } catch (e) {
-      setError(authErrorMessage(e));
+      setError(friendlyError(e));
     } finally {
+      busy.current = false;
       setLoading(false);
     }
   }
 
-  return (
-    <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
-      <View style={styles.content}>
-        <Text style={[styles.eyebrow, { color: theme.primary }]}>STEP 2 OF 3</Text>
-        <Text style={[styles.title, { color: theme.text }]}>Pick a username</Text>
-        <Text style={[styles.subtitle, { color: theme.textMuted }]}>You can always change this later.</Text>
-
-        <View style={[styles.avatar, { backgroundColor: theme.primary + '26' }]}>
-          <Text style={{ fontSize: 32 }}>🙂</Text>
-        </View>
-
-        <AppTextInput
-          label="Username"
-          placeholder="@sarah.chen"
-          value={username}
-          onChangeText={setUsername}
-          autoCapitalize="none"
-          error={error}
-        />
-        <Text style={{ color: theme.textMuted, fontSize: 13 }}>
-          This is how other people will find and recognise you on MeetEm.
-        </Text>
-
-        <View style={{ flex: 1 }} />
-        <PrimaryButton label="Continue →" onPress={handleContinue} loading={loading} />
+  return <FormPage onBack={() => router.back()} disabled={loading}>
+    <Heading title="Pick a username." subtitle="This is how other people will recognize you on MeetEm." />
+    <View style={s.preview}>
+      <View style={[s.avatar, { backgroundColor: c.soft }]}>
+        <Text style={[s.initial, { color: c.accent }]}>{clean.charAt(0).toUpperCase() || '@'}</Text>
       </View>
-    </SafeAreaView>
-  );
+      <Text numberOfLines={1} style={[s.handle, { color: c.text }]}>{clean ? '@' + clean : 'Your username'}</Text>
+    </View>
+    <Field label="Username" placeholder="sarah.chen" icon="at-outline" value={username}
+      onChangeText={value => { setUsername(value); setError(''); }} autoCapitalize="none" autoCorrect={false}
+      error={error} editable={!loading} onSubmitEditing={handleContinue} returnKeyType="go" />
+    <Notice icon="information-circle-outline">Use 3–20 letters, numbers, underscores or periods. You can change your username later.</Notice>
+    <View style={{ flex: 1, minHeight: 28 }} />
+    <ActionButton label="Continue" icon="arrow-forward" loading={loading} onPress={handleContinue} />
+  </FormPage>;
 }
-
-const styles = StyleSheet.create({
-  container: { flex: 1 },
-  content: { flex: 1, paddingHorizontal: 24, paddingTop: 24, paddingBottom: 24 },
-  eyebrow: { fontSize: 12, fontWeight: '700', letterSpacing: 0.6, marginBottom: 8 },
-  title: { fontSize: 28, fontWeight: '700' },
-  subtitle: { fontSize: 14, marginTop: 4, marginBottom: 24 },
-  avatar: {
-    width: 88,
-    height: 88,
-    borderRadius: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
-    alignSelf: 'center',
-    marginBottom: 24,
-  },
+const s = StyleSheet.create({
+  preview: { alignItems: 'center', marginBottom: 30, gap: 10 },
+  avatar: { width: 94, height: 94, borderRadius: 47, alignItems: 'center', justifyContent: 'center' },
+  initial: { fontSize: 36, fontWeight: '700' },
+  handle: { fontSize: 17, fontWeight: '700', maxWidth: '100%' },
 });

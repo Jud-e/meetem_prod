@@ -1,7 +1,6 @@
 import {
   collection,
   doc,
-  addDoc,
   onSnapshot,
   query,
   where,
@@ -11,6 +10,7 @@ import {
   increment,
   Unsubscribe,
 } from 'firebase/firestore';
+import { apiFetch } from './api';
 import { db } from './firebase';
 import { Group, GROUP_CAPACITY, GROUP_MIN_SIZE, groupLimit } from '../types/models';
 
@@ -39,24 +39,17 @@ export function subscribeToGroupsForEvent(eventId: string, callback: (groups: Gr
   );
 }
 
-export async function createGroup(
-  eventId: string,
-  eventName: string,
-  userId: string,
-  maxMembers: number = GROUP_CAPACITY,
-): Promise<string | null> {
-  if (!db) return null;
-  const limit = Math.min(GROUP_CAPACITY, Math.max(GROUP_MIN_SIZE, Math.round(maxMembers)));
-  const ref = await addDoc(collection(db, 'groups'), {
-    eventId,
-    eventName,
-    memberIds: [userId],
-    memberCount: 1,
-    maxMembers: limit,
-    excludedUserIds: [],
-    createdAt: Date.now(),
+/**
+ * Starts a group through the backend, which enforces the size limits and the "3 interested" rule for
+ * community events. Throws ApiError (use friendlyError for a message). Returns the new group id.
+ */
+export async function createGroup(eventId: string, eventName: string, maxMembers: number = GROUP_CAPACITY): Promise<string> {
+  const size = Math.min(GROUP_CAPACITY, Math.max(GROUP_MIN_SIZE, Math.round(maxMembers)));
+  const res = await apiFetch<{ id: string }>(`/events/${encodeURIComponent(eventId)}/groups`, {
+    method: 'POST',
+    body: { eventName, maxMembers: size },
   });
-  return ref.id;
+  return res.id;
 }
 
 /**

@@ -1,5 +1,4 @@
 import {
-  addDoc,
   collection,
   deleteDoc,
   doc,
@@ -9,6 +8,7 @@ import {
   Unsubscribe,
   where,
 } from 'firebase/firestore';
+import { apiFetch } from './api';
 import { db } from './firebase';
 import { EventCategory, EventItem, EventSchedule } from '../types/models';
 
@@ -93,32 +93,45 @@ export type NewEventInput = {
   lng: number;
   schedule?: EventSchedule;
   venue?: string;
+  publicPlace?: boolean;
   imageData?: string; // data:image/jpeg;base64,...
 };
 
-/** Creates a community event and marks the creator as its first interested person. */
-export async function createEvent(input: NewEventInput, userId: string): Promise<string | null> {
-  if (!db) return null;
-  const data: Record<string, unknown> = {
+/**
+ * Creates a community event through the backend (which enforces public places, size limits and a daily cap,
+ * and marks the creator as the first interested person). Returns the new event id.
+ */
+export async function createEvent(input: NewEventInput, _userId?: string): Promise<string | null> {
+  const body: Record<string, unknown> = {
     name: input.name.trim(),
     category: input.category,
     time: input.time,
     lat: input.lat,
     lng: input.lng,
-    interestCount: 0,
-    isUgc: true,
-    createdBy: userId,
-    createdAt: Date.now(),
+    venue: (input.venue ?? '').trim(),
+    publicPlace: true, // the form requires it; the server insists on it
   };
-  if (input.schedule) data.schedule = input.schedule;
-  if (input.venue?.trim()) data.venue = input.venue.trim();
-  if (input.imageData) data.imageData = input.imageData;
-  const ref = await addDoc(collection(db, 'events'), data);
-  await toggleInterest(ref.id, userId);
-  return ref.id;
+  if (input.schedule) body.schedule = input.schedule;
+  if (input.imageData) body.imageData = input.imageData;
+  const res = await apiFetch<{ id: string }>('/events', { method: 'POST', body });
+  return res.id;
 }
 
-export async function deleteEvent(eventId: string): Promise<void> {
-  if (!db) return;
-  await deleteDoc(doc(db, 'events', eventId));
+export type EventChanges = {
+  name?: string;
+  category?: EventCategory;
+  time?: string; // ISO
+  venue?: string;
+  schedule?: EventSchedule | null; // null = stop repeating weekly
+  imageData?: string | null; // null = back to the default photo
+};
+
+/** Changes an event you host, through the backend. Group members are notified of time/place/name changes. */
+export async function updateEvent(eventId: string, changes: EventChanges): Promise<void> {
+  await apiFetch(`/events/${encodeURIComponent(eventId)}`, { method: 'PATCH', body: changes });
+}
+
+/** Cancels an event you host. It disappears from the map and group members are told. */
+export async function cancelEvent(eventId: string): Promise<void> {
+  await apiFetch(`/events/${encodeURIComponent(eventId)}/cancel`, { method: 'POST', body: {} });
 }

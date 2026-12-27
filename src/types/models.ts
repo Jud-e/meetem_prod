@@ -3,6 +3,9 @@ export type EventCategory = 'sports' | 'food' | 'music' | 'arts' | 'learning' | 
 /** Repeats weekly at this time. weekday: 0 = Sunday … 6 = Saturday (same as Date.getDay()). */
 export type EventSchedule = { weekday: number; hour: number; minute: number };
 
+/** Community-event host standing, set by the server. The host's identity is never shown. */
+export type HostTier = 'new' | 'trusted' | 'verified';
+
 export type EventItem = {
   id: string;
   name: string;
@@ -17,6 +20,9 @@ export type EventItem = {
   description?: string;
   createdBy?: string; // uid, set on community events
   imageData?: string; // creator's cover photo as a compressed JPEG data URI; absent = category default
+  hostTier?: HostTier; // community events only; older events have none
+  cancelled?: boolean; // host cancelled it (hide from the map)
+  hidden?: boolean; // removed by a moderator (hide everywhere)
 };
 
 export type Group = {
@@ -41,6 +47,7 @@ export type ChatMessage = {
   id: string;
   senderId: string;
   senderName: string;
-  text: string;
+  text: string; // may be empty for a photo-only message
+  imageData?: string; // data:image/jpeg;base64,… (chat photo)
   sentAt: number; // epoch millis
 };

@@ -1,0 +1,16 @@
+# Render blueprint (free tier sleeps after ~15 min idle; first request then takes up to a minute).
+services:
+  - type: web
+    name: meetem-api
+    runtime: docker
+    dockerfilePath: ./server/Dockerfile
+    dockerContext: ./server
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: TRUST_PROXY        # Render sits behind one proxy; without this every user shares one IP for rate limits
+        value: "1"
+      - key: APP_CHECK_ENFORCE
+        value: "false"          # switch to "true" once App Check is set up in the app
+      - key: FIREBASE_SERVICE_ACCOUNT_JSON
+        sync: false             # paste the key JSON in the Render dashboard; never commit it
