@@ -135,6 +135,7 @@ export default function EventDetailScreen() {
   </View>;
 
   const ev = event;
+  const isHost = ev.isUgc && !!uid && ev.createdBy === uid;
   const myGroup = groups.find(g => g.memberIds.includes(uid));
   const eligible = canCreateGroup(ev);
   const allFull = groups.length > 0 && groups.every(g => g.memberCount >= groupLimit(g));
@@ -280,6 +281,11 @@ export default function EventDetailScreen() {
 
           {ev.isUgc && !eligible && (
             <Notice icon="people-outline">Needs {INTEREST_THRESHOLD}+ interested before a group can be created.</Notice>
+          )}
+
+          {isHost && (
+            <ActionButton label="Edit or cancel event" icon="create-outline" secondary
+              onPress={() => router.push({ pathname: '/edit-event', params: { id: ev.id } })} />
           )}
 
           <View style={[s.divider, { backgroundColor: c.border }]} />

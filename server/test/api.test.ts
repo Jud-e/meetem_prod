@@ -4,8 +4,8 @@ import { createApp } from '../src/app.js';
 import { AuthProvider } from '../src/auth.js';
 import { Config } from '../src/config.js';
 import { MemoryStore } from '../src/memoryStore.js';
-import { PushMessage, PushSender, resetPushThrottle } from '../src/push.js';
 import { purgeOldReports } from '../src/purgeReports.js';
+import { PushMessage, PushSender, resetPushThrottle } from '../src/push.js';
 import { checkUsername } from '../src/validation.js';
 
 const DAY = 86_400_000;
@@ -59,6 +59,7 @@ function setup(overrides: Partial<Config> = {}, created: Record<string, number> 
 beforeEach(() => {
   clock = 1_800_000_000_000;
   deletedAuth.length = 0;
+  for (const k of Object.keys(disabledAuth)) delete disabledAuth[k];
   resetPushThrottle();
 });
 
@@ -817,5 +818,113 @@ describe('moderation tools', () => {
     await m.removeMessage('g1', s.store.messages[0]!.id);
     expect(s.store.messages[0]!.message.text).toBe('[removed by a moderator]');
     await expect(m.removeMessage('g1', 'nope')).rejects.toThrow();
+  });
+});
+
+describe('moderation command line', () => {
+  async function cli() {
+    const { run } = await import('../src/admin/commands.js');
+    const { Moderation } = await import('../src/admin/moderation.js');
+    const s = setup();
+    const out: string[] = [];
+    const exec = (...argv: string[]) => run(argv, new Moderation(s.store, fakeAuth(), () => clock), (...a) => void out.push(a.join(' ')));
+    return { s, out, exec };
+  }
+  it('ban without --yes only shows the person and changes nothing', async () => {
+    const { s, out, exec } = await cli();
+    await exec('ban', 'carol', 'rude');
+    expect(out.join('\n')).toContain('--yes');
+    expect(s.store.profiles.get('carol')!.banned).toBeUndefined();
+    expect(s.store.groups.get('g1')!.memberIds).toContain('carol');
+    expect(disabledAuth.carol).toBeUndefined();
+  });
+  it('ban --yes bans, and the reason is everything between the person and the flag', async () => {
+    const { s, exec } = await cli();
+    await exec('ban', 'carol', 'rude', 'in', 'chat', '--yes');
+    expect(s.store.profiles.get('carol')!.banned).toBe(true);
+    expect(disabledAuth.carol).toBe(true);
+  });
+  it('reports defaults to open, --resolved and --all switch, --limit caps the list', async () => {
+    const { s, out, exec } = await cli();
+    for (const [by, who] of [['alice', 'carol'], ['bob', 'dave'], ['dave', 'alice']] as const) {
+      clock += 1000;
+      await request(s.app).post('/v1/groups/g1/reports').set(s.as(by)).send({ reportedUserId: who, reason: 'spam' });
+    }
+    await exec('reports');
+    expect(out.filter((l) => l.startsWith('['))).toHaveLength(3);
+    out.length = 0;
+    await exec('reports', '--limit', '2');
+    expect(out.filter((l) => l.startsWith('['))).toHaveLength(2);
+    const id = (await s.store.listReports({ status: 'open', limit: 1 }))[0]!.id;
+    await exec('resolve', id, 'handled', 'it');
+    out.length = 0;
+    await exec('reports', '--resolved');
+    expect(out.join('\n')).toContain('handled it');
+    out.length = 0;
+    await exec('reports', '--all');
+    expect(out.filter((l) => l.startsWith('['))).toHaveLength(3);
+  });
+  it('commands that need an argument say what is missing; unknown commands print help', async () => {
+    const { out, exec } = await cli();
+    await expect(exec('resolve')).rejects.toThrow(/report id/);
+    await expect(exec('ban')).rejects.toThrow(/user/);
+    await exec('nonsense');
+    expect(out.join('\n')).toContain('MeetEm moderation tool');
+  });
+  it('verify, unverify, hide-event and clear-strikes go through', async () => {
+    const { s, out, exec } = await cli();
+    s.store.profiles.set('bob', { username: 'bob', strikes: 2 });
+    await exec('verify', 'bob');
+    expect(s.store.profiles.get('bob')!.verified).toBe(true);
+    await exec('unverify', 'bob');
+    expect(s.store.profiles.get('bob')!.verified).toBe(false);
+    await exec('clear-strikes', 'bob');
+    expect(s.store.profiles.get('bob')!.strikes).toBe(0);
+    await expect(exec('hide-event', 'nope')).rejects.toThrow(/No event/);
+    expect(out.length).toBeGreaterThan(0);
+  });
+});
+
+describe('request size limits on editing', () => {
+  const body = () => ({ name: 'Board games', category: 'games', time: new Date(clock + DAY).toISOString(), lat: 49.2, lng: -122.9, venue: 'Queens Park', publicPlace: true });
+  it('accepts a realistic cover photo (~200 KB) when editing, rejects one over the limit', async () => {
+    const s = setup();
+    const id = (await request(s.app).post('/v1/events').set(s.as('alice')).send(body()).expect(201)).body.id;
+    const big = 'data:image/jpeg;base64,/9j/' + 'A'.repeat(200_000);
+    await request(s.app).patch(`/v1/events/${id}`).set(s.as('alice')).send({ imageData: big }).expect(200);
+    expect(s.store.events.find((e) => e.id === id)!.data!.imageData).toBe(big);
+    const tooBig = 'data:image/jpeg;base64,/9j/' + 'A'.repeat(260_000);
+    await request(s.app).patch(`/v1/events/${id}`).set(s.as('alice')).send({ imageData: tooBig }).expect(400);
+    const huge = 'data:image/jpeg;base64,/9j/' + 'A'.repeat(600_000);
+    await request(s.app).patch(`/v1/events/${id}`).set(s.as('alice')).send({ imageData: huge }).expect(413);
+  });
+  it('an anonymous caller cannot make the server read a big edit body', async () => {
+    const s = setup();
+    const res = await request(s.app).patch('/v1/events/x').send({ imageData: 'A'.repeat(300_000) });
+    expect(res.status).toBe(401);
+  });
+  it('editing is rate limited per person', async () => {
+    const s = setup();
+    const id = (await request(s.app).post('/v1/events').set(s.as('alice')).send(body()).expect(201)).body.id;
+    for (let i = 0; i < 20; i++) await request(s.app).patch(`/v1/events/${id}`).set(s.as('alice')).send({ category: i % 2 ? 'food' : 'games' }).expect(200);
+    await request(s.app).patch(`/v1/events/${id}`).set(s.as('alice')).send({ category: 'tech' }).expect(429);
+  });
+});
+
+describe('request log', () => {
+  it('logs one safe line per request: no tokens, bodies or query strings; shows the reason for a refusal', async () => {
+    const lines: string[] = [];
+    const store = new MemoryStore();
+    store.groups.set('g1', { id: 'g1', memberIds: ['alice'], excludedUserIds: [] });
+    store.profiles.set('alice', { username: 'alice' });
+    const app = createApp({ store, auth: fakeAuth(), config: { appCheckEnforce: false, reportMinAccountAgeMs: 0, usernameHoldMs: DAY, pushPreview: true, now: () => clock }, log: (l) => lines.push(l) });
+    await request(app).post('/v1/groups/g1/messages?x=secret').set('Authorization', 'Bearer tok-alice').send({ text: 'private words' }).expect(201);
+    await request(app).post('/v1/groups/g1/messages').send({ text: 'hi' }).expect(401);
+    const all = lines.join('\n');
+    expect(lines[0]).toMatch(/^POST \/v1\/groups\/g1\/messages 201 \d+ms uid=alice$/);
+    expect(lines[1]).toMatch(/401 \d+ms uid=-/);
+    expect(all).not.toContain('secret');
+    expect(all).not.toContain('private words');
+    expect(all).not.toContain('tok-alice');
   });
 });
