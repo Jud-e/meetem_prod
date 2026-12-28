@@ -1,3 +1,4 @@
+import { EventProvider } from '@/hooks/useEvents';
 import { ThemeProvider } from '@/theme/ThemeProvider';
 import { useMeetEmColors } from '@/components/MeetEmUI';
 import { Stack } from 'expo-router';
@@ -27,5 +28,5 @@ export default function RootLayout() {
     SplashScreen.hideAsync();
   }, []);
 
-  return <ThemeProvider><AppStack /></ThemeProvider>;
+  return <ThemeProvider><EventProvider><AppStack /></EventProvider></ThemeProvider>;
 }

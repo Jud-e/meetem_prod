@@ -1,3 +1,4 @@
+import { BottomNav } from '@/components/map/BottomNav';
 import { clearPreferences } from '@/services/preferences';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter } from 'expo-router';
@@ -319,6 +320,7 @@ export default function ProfileScreen() {
           </View>
         </View>
       </ScrollView>
+      <View style={{ paddingVertical: 8 }}><BottomNav active="profile" /></View>
 
       <SafetyTipsModal
         remember={false}
