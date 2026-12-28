@@ -1,3 +1,4 @@
+import { clearPreferences } from '@/services/preferences';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { signOut } from 'firebase/auth';
@@ -174,6 +175,7 @@ export default function ProfileScreen() {
 
     try {
       await deleteAccount();
+      if (user) await clearPreferences(user.uid).catch(() => console.warn('Could not clear local preferences'));
       router.replace('/');
     } catch (e) {
       Alert.alert(
@@ -287,6 +289,14 @@ export default function ProfileScreen() {
               Account
             </Text>
             <View style={[styles.settingsGroup, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+              <SettingsRow
+                icon="options-outline"
+                label="Event preferences"
+                colors={colors}
+                disabled={disabled}
+                onPress={() => router.push({ pathname: '/onboarding', params: { edit: '1' } })}
+              />
+              <Separator colors={colors} />
               <SettingsRow
                 icon="log-out-outline"
                 label={busy === 'logout' ? 'Logging out…' : 'Log out'}

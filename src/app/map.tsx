@@ -1,7 +1,9 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Camera, CameraRef, GeoJSONSource, GeoJSONSourceRef, Layer, Map } from '@maplibre/maplibre-react-native';
-import { useRouter } from 'expo-router';
-import { useMemo, useRef, useState } from 'react';
+import { defaults, loadPreferences, rankEvents } from '@/services/preferences';
+import { auth } from '@/services/firebase';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View, Keyboard } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BottomNav } from '@/components/map/BottomNav';
@@ -28,6 +30,16 @@ export default function MapScreen() {
   const cameraRef = useRef<CameraRef>(null);
   const sourceRef = useRef<GeoJSONSourceRef>(null);
   const events = useEvents();
+  const [preferences, setPreferences] = useState(defaults);
+  useFocusEffect(useCallback(() => {
+    let active = true;
+    const uid = auth?.currentUser?.uid;
+    if (!uid) setPreferences(defaults);
+    else loadPreferences(uid).catch(() => defaults).then(value => {
+      if (active) setPreferences(value);
+    });
+    return () => { active = false; };
+  }, []));
   const [filter, setFilter] = useState<EventFilter>('all');
   const [category, setCategory] = useState<EventCategory | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -38,6 +50,7 @@ export default function MapScreen() {
     () => events.filter((e) => matchesFilter(e, filter) && matchesCategory(e, category)),
     [events, filter, category],
   );
+  const cards = useMemo(() => rankEvents(visible, preferences), [visible, preferences]);
   const counts = useMemo(
     () =>
       Object.fromEntries(
@@ -266,7 +279,7 @@ export default function MapScreen() {
 
       <View style={[styles.bottom, { paddingBottom: Math.max(insets.bottom, 12) }]} pointerEvents="box-none">
         <EventCarousel
-          events={visible}
+          events={cards}
           selectedId={selectedId}
           onSelect={select}
           onOpen={(event) => router.push(`/event/${event.id}`)}
