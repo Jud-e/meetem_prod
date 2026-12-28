@@ -1,15 +1,15 @@
-import { Ionicons } from '@expo/vector-icons';
-import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { ActionButton, FormPage, Heading, Notice, Section, TextLink, useMeetEmColors } from '@/components/MeetEmUI';
 import { CATEGORIES } from '@/data/categories';
 import { auth } from '@/services/firebase';
 import { BUDGETS, DAYS, defaults, DISTANCES, loadPreferences, savePreferences, TIMES } from '@/services/preferences';
+import { Ionicons } from '@expo/vector-icons';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useEffect, useState } from 'react';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
 const steps = [
-  ["What are you into?", "Pick as many as you like. We'll show matching events first, and you can still explore everything."],
-  ["When are you free?", "Pick the days and times that usually work. Leave either section empty to stay flexible."],
+  ["What are you into?", "Pick as many as you like. "],
+  ["When are you free?", "Pick the days and times that usually work. "],
   ["How far would you go?", "Save a travel range and budget for future filters. These won't hide any events."],
 ];
 
@@ -58,7 +58,7 @@ export default function Onboarding() {
     }
   }
 
-  function choice(field: keyof typeof prefs, value: string, label = value, emoji?: string) {
+  function choice(field: keyof typeof prefs, value: string, label = value) {
     const current = prefs[field];
     const multiple = Array.isArray(current);
     const selected = multiple ? current.includes(value) : current === value;
@@ -70,11 +70,11 @@ export default function Onboarding() {
     }
     return <Pressable key={value} accessibilityLabel={label} accessibilityRole={multiple ? 'checkbox' : 'radio'}
       aria-checked={selected} accessibilityState={{ checked: selected }} disabled={saving} onPress={select}
-      style={({ pressed }) => [s.choice, emoji && s.topic, {
+      style={({ pressed }) => [s.choice, s.topic, {
         borderColor: selected ? c.accent : c.border, backgroundColor: selected ? c.soft : c.surface,
         opacity: pressed ? 0.7 : 1,
       }]}>
-      {emoji && <Text style={s.emoji}>{emoji}</Text>}
+
       <Text style={[s.label, { color: selected ? c.accent : c.text }]}>{label}</Text>
       {selected && <Ionicons name="checkmark-circle" size={18} color={c.accent} />}
     </Pressable>;
@@ -89,7 +89,7 @@ export default function Onboarding() {
     <Text style={[s.count, { color: c.accent }]}>STEP {step + 1} OF 3</Text>
     <Heading title={steps[step][0]} subtitle={steps[step][1]} />
     {step === 0 && <View style={s.grid}>
-      {CATEGORIES.map(item => choice('topics', item.key, item.label, item.emoji))}
+      {CATEGORIES.map(item => choice('topics', item.key, item.label))}
     </View>}
     {step === 1 && <>
       <Section title="Days"><View style={s.grid}>{DAYS.map(day => choice('days', day))}</View></Section>
@@ -117,10 +117,12 @@ const s = StyleSheet.create({
   bar: { flex: 1, height: 4, borderRadius: 2 },
   count: { fontSize: 12, fontWeight: '700', letterSpacing: 1.3, marginBottom: 10 },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-  choice: { borderRadius: 16, minHeight: 48, borderWidth: 1, flexDirection: 'row',
-    alignItems: 'center', paddingHorizontal: 13, paddingVertical: 10, gap: 6 },
+  choice: {
+    borderRadius: 16, minHeight: 48, borderWidth: 1, flexDirection: 'row',
+    alignItems: 'center', paddingHorizontal: 13, paddingVertical: 10, gap: 6
+  },
   topic: { flexBasis: '46%', flexGrow: 1, minHeight: 68 },
-  emoji: { fontSize: 22 },
+  // emoji: { fontSize: 22 },
   label: { flexShrink: 1, fontSize: 15, fontWeight: '600' },
   footer: { marginTop: 'auto', paddingTop: 24 },
   privacy: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 18 },
