@@ -16,6 +16,8 @@ export type EventItem = {
   isUgc: boolean;
   category: EventCategory;
   schedule?: EventSchedule;
+  priceCents?: number;
+  setting?: 'Indoor' | 'Outdoor' | 'Both';
   venue?: string;
   description?: string;
   createdBy?: string; // uid, set on community events

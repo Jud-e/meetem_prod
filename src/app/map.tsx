@@ -1,18 +1,20 @@
 import { Ionicons } from '@expo/vector-icons';
-import { Camera, CameraRef, GeoJSONSource, GeoJSONSourceRef, Layer, Map } from '@maplibre/maplibre-react-native';
-import { defaults, loadPreferences, rankEvents } from '@/services/preferences';
+import { Camera, CameraRef, GeoJSONSource, GeoJSONSourceRef, Layer, Map, MapRef } from '@maplibre/maplibre-react-native';
+import { defaults, loadPreferences, rankEvents, savePreferences } from '@/services/preferences';
 import { auth } from '@/services/firebase';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View, Keyboard } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BottomNav } from '@/components/map/BottomNav';
 import { EventCarousel } from '@/components/map/EventCarousel';
-import { CATEGORIES, CATEGORY_COLOR_EXPRESSION, categoryMeta, COMMUNITY_COLOR, FEATURED_COLOR } from '@/data/categories';
-import { EventFilter, FILTERS, matchesCategory, matchesFilter } from '@/data/eventFilters';
+import { CATEGORY_COLOR_EXPRESSION, categoryMeta, COMMUNITY_COLOR, FEATURED_COLOR } from '@/data/categories';
+import { Centre, ExploreFilters, filterCount, filterEvents, initialFilters } from '@/data/exploreFilters';
+import { FilterPage } from '@/components/map/FilterPage';
+import { useGroupCapacity } from '@/hooks/useGroupCapacity';
 import { useEvents } from '@/hooks/useEvents';
-import { Chip, useMeetEmColors } from '@/components/MeetEmUI';
-import { EventCategory, EventItem } from '@/types/models';
+import { Notice, useMeetEmColors } from '@/components/MeetEmUI';
+import { EventItem } from '@/types/models';
 
 // Free, keyless vector tiles (OpenStreetMap data); attribution is added by the style.
 const MAP_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
@@ -40,32 +42,32 @@ export default function MapScreen() {
     });
     return () => { active = false; };
   }, []));
-  const [filter, setFilter] = useState<EventFilter>('all');
-  const [category, setCategory] = useState<EventCategory | null>(null);
+  const mapRef = useRef<MapRef>(null);
+  const [centre, setCentre] = useState<Centre>();
+  const [filters, setFilters] = useState(initialFilters);
+  const [draft, setDraft] = useState<ExploreFilters | null>(null);
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 60000);
+    return () => clearInterval(timer);
+  }, []);
+  const needsGroups = (f: ExploreFilters) => f.open || f.size !== 'Any size';
+  const { groups, status } = useGroupCapacity(needsGroups(filters) || (!!draft && needsGroups(draft)), events);
+  const active = filterCount(filters);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [placing, setPlacing] = useState(false);
 
-  const visible = useMemo(
-    () => events.filter((e) => matchesFilter(e, filter) && matchesCategory(e, category)),
-    [events, filter, category],
-  );
-  const cards = useMemo(() => rankEvents(visible, preferences), [visible, preferences]);
-  const counts = useMemo(
-    () =>
-      Object.fromEntries(
-        FILTERS.map(({ key }) => [key, events.filter((e) => matchesFilter(e, key)).length]),
-      ) as Record<EventFilter, number>,
-    [events],
-  );
+  const visible = useMemo(() => filterEvents(events, filters, groups, now), [events, filters, groups, now]);
+  const cards = useMemo(() => rankEvents(visible, preferences, now), [visible, preferences, now]);
   const searching = search.trim().length > 0;
   const results = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q) return [];
-    return events
+    return visible
       .filter((e) => `${e.name} ${categoryMeta(e.category).label} ${e.venue ?? ''}`.toLowerCase().includes(q))
       .slice(0, 6);
-  }, [events, search]);
+  }, [visible, search]);
   const geoJson = useMemo<GeoJSON.FeatureCollection<GeoJSON.Point>>(
     () => ({
       type: 'FeatureCollection',
@@ -92,20 +94,17 @@ export default function MapScreen() {
     });
   }
 
-  function changeFilter(next: EventFilter) {
-    setFilter(next);
-    setSelectedId(null);
-  }
-
-  function changeCategory(next: EventCategory | null) {
-    setCategory(next);
-    setSelectedId(null);
+  async function openFilters() {
+    Keyboard.dismiss();
+    setSearch('');
+    setPlacing(false);
+    const position = await mapRef.current?.getCenter().catch(() => undefined);
+    setCentre(position);
+    setNow(Date.now());
+    setDraft({ ...filters, centre: filters.centre ?? position });
   }
 
   function pickSearchResult(event: EventItem) {
-    // Clear filters that would hide the picked event's pin and card.
-    setFilter('all');
-    setCategory(null);
     setSearch('');
     setPlacing(false);
     Keyboard.dismiss();
@@ -114,7 +113,7 @@ export default function MapScreen() {
 
   return (
     <View style={{ flex: 1 }}>
-      <Map style={StyleSheet.absoluteFill} mapStyle={MAP_STYLE} onPress={(e) => {
+      <Map ref={mapRef} style={StyleSheet.absoluteFill} mapStyle={MAP_STYLE} onPress={(e) => {
           if (placing) {
             const [lng, lat] = e.nativeEvent.lngLat;
             setPlacing(false);
@@ -220,6 +219,13 @@ export default function MapScreen() {
               <Ionicons name="close-circle" size={21} color={c.muted} />
             </Pressable>}
           </View>
+          <Pressable accessibilityRole="button" accessibilityLabel={'Filters, ' + active + ' active'}
+            onPress={openFilters} style={[styles.addButton, { backgroundColor: active ? c.primary : c.surface }]}>
+            <Ionicons name="options-outline" size={24} color={active ? c.onPrimary : c.accent} />
+            {!!active && <View style={[styles.badge, { backgroundColor: c.soft }]}>
+              <Text style={{ color: c.accent, fontWeight: '700' }}>{active}</Text>
+            </View>}
+          </Pressable>
           <Pressable accessibilityRole="button"
             accessibilityLabel={placing ? 'Cancel event placement' : 'Add an event'}
             accessibilityState={{ selected: placing }}
@@ -250,26 +256,7 @@ export default function MapScreen() {
                 </Pressable>)}
             </ScrollView>
           </View>
-        ) : (
-          <>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled"
-              contentContainerStyle={styles.chipRow}>
-              {FILTERS.map(item => {
-                const label = 'label' in item && typeof item.label === 'string'
-                  ? item.label : String(item.key).replace(/[-_]/g, ' ').replace(/^./, ch => ch.toUpperCase());
-                return <Chip key={item.key} label={`${label} · ${counts[item.key]}`}
-                  selected={filter === item.key} onPress={() => changeFilter(item.key)} />;
-              })}
-            </ScrollView>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled"
-              contentContainerStyle={styles.chipRow}>
-              <Chip label="All topics" selected={category === null} onPress={() => changeCategory(null)} />
-              {CATEGORIES.map(item => <Chip key={item.key} label={item.label}
-                selected={category === item.key}
-                onPress={() => changeCategory(category === item.key ? null : item.key)} />)}
-            </ScrollView>
-          </>
-        )}
+        ) : null}
 
         {placing && <View style={[styles.banner, { backgroundColor: c.surface, borderColor: c.border }]}>
           <Ionicons name="location" size={23} color={c.accent} />
@@ -277,13 +264,26 @@ export default function MapScreen() {
         </View>}
       </SafeAreaView>
 
+      {draft && <FilterPage draft={draft} change={setDraft} centre={centre} groupStatus={status}
+        count={filterEvents(events, draft, groups, now).length} preferences={preferences}
+        onCancel={() => setDraft(null)}
+        onApply={() => { setFilters(draft); setDraft(null); setSelectedId(null); }}
+        onSave={async value => {
+          const uid = auth?.currentUser?.uid;
+          if (!uid) throw new Error('Sign in to save preferences');
+          await savePreferences(uid, value);
+          setPreferences(value);
+        }} />}
+
       <View style={[styles.bottom, { paddingBottom: Math.max(insets.bottom, 12) }]} pointerEvents="box-none">
-        <EventCarousel
+        {needsGroups(filters) && status !== 'ready'
+          ? <Notice>{status === 'loading' ? 'Checking groups…' : 'Group data unavailable. Open Filters to reset.'}</Notice>
+          : <EventCarousel
           events={cards}
           selectedId={selectedId}
           onSelect={select}
           onOpen={(event) => router.push(`/event/${event.id}`)}
-        />
+        />}
         <BottomNav active="explore" />
       </View>
     </View>
@@ -297,7 +297,7 @@ const styles = StyleSheet.create({
   searchBox: { flex: 1, minHeight: 51, borderRadius: 25, borderWidth: 1, paddingHorizontal: 15, flexDirection: 'row', alignItems: 'center', gap: 9, elevation: 3 },
   searchInput: { flex: 1, minWidth: 0, fontSize: 15, paddingVertical: 12 },
   addButton: { width: 51, height: 51, borderRadius: 25.5, alignItems: 'center', justifyContent: 'center', elevation: 3 },
-  chipRow: { paddingHorizontal: 16, gap: 8, paddingBottom: 2 },
+  badge: { position: 'absolute', top: -3, right: -3, minWidth: 21, height: 21, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
   results: { marginHorizontal: 16, borderRadius: 18, borderWidth: 1, overflow: 'hidden', elevation: 3 },
   resultRow: { minHeight: 64, paddingHorizontal: 12, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 10, borderBottomWidth: StyleSheet.hairlineWidth },
   resultIcon: { width: 38, height: 38, borderRadius: 13, alignItems: 'center', justifyContent: 'center' },

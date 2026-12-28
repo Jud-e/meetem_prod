@@ -10,7 +10,7 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-nati
 const steps = [
   ["What are you into?", "Pick as many as you like. "],
   ["When are you free?", "Pick the days and times that usually work. "],
-  ["How far would you go?", "Save a travel range and budget for future filters. These won't hide any events."],
+  ["How far would you go?", "Save a travel range and budget for your map filters. These won't hide any events."],
 ];
 
 export default function Onboarding() {

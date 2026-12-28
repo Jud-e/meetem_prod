@@ -246,6 +246,9 @@ export default function EventDetailScreen() {
 
           <View style={[s.detailCard, { backgroundColor: c.surface, borderColor: c.border }]}>
             <DetailRow icon="calendar-outline" label="Date & time" value={timeLabel} detail={nextLabel} />
+            {ev.priceCents != null && <DetailRow icon="pricetag-outline" label="Per person"
+              value={ev.priceCents === 0 ? 'Free' : '$' + (ev.priceCents / 100).toFixed(2) + ' CAD'} />}
+            {!!ev.setting && <DetailRow icon="compass-outline" label="Setting" value={ev.setting} />}
             {!!ev.venue && <>
               <View style={[s.cardDivider, { backgroundColor: c.border }]} />
               <DetailRow icon="location-outline" label="Location" value={ev.venue} />

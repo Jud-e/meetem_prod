@@ -31,6 +31,8 @@ export type NewEvent = {
   time: string;
   lat: number;
   lng: number;
+  priceCents?: number;
+  setting?: 'Indoor' | 'Outdoor' | 'Both';
   venue: string;
   publicPlace: true;
   schedule?: { weekday: number; hour: number; minute: number };
@@ -56,6 +58,9 @@ export type EventInfo = {
 };
 /** Fields a host may change. `null` removes the optional field (weekly repeat, cover photo). */
 export type EventPatch = {
+  priceCents?: number | null;
+  setting?: 'Indoor' | 'Outdoor' | 'Both' | null;
+
   name?: string;
   category?: string;
   time?: string;

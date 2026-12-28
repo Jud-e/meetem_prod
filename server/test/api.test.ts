@@ -644,6 +644,20 @@ describe('editing and cancelling an event', () => {
     return res.body.id as string;
   }
 
+  it('supports filter metadata and rejects invalid prices and settings', async () => {
+    const s = setup();
+    const res = await request(s.app).post('/v1/events').set(s.as('alice'))
+      .send(mk({ priceCents: 0, setting: 'Outdoor' })).expect(201);
+    const id = res.body.id;
+    const data = () => s.store.events.find(x => x.id === id)?.data;
+    expect(data()).toMatchObject({ priceCents: 0, setting: 'Outdoor' });
+    const patch = (value: object) => request(s.app).patch('/v1/events/' + id).set(s.as('alice')).send(value);
+    await patch({ priceCents: -1 }).expect(400);
+    await patch({ setting: 'invalid' }).expect(400);
+    await patch({ priceCents: 1250, setting: 'Both' }).expect(200);
+    expect(data()).toMatchObject({ priceCents: 1250, setting: 'Both' });
+  });
+
   it('the host can change the details', async () => {
     const s = setup();
     const id = await make(s);

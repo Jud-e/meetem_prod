@@ -6,7 +6,7 @@ import type { EventItem } from '@/types/models';
 export const DAYS = ['Weekdays', 'Weekends'];
 export const TIMES = ['Morning', 'Afternoon', 'Evening', 'Late night'];
 export const DISTANCES = ['5 km', '10 km', '25 km', '50 km', 'Any distance'];
-export const BUDGETS = ['Free only', 'Up to $15', 'Up to $30', 'Up to $50', 'Any price'];
+export const BUDGETS = ['Free only', 'Paid', 'Up to $15', 'Up to $30', 'Up to $50', 'Any price'];
 
 export type Preferences = {
   topics: string[];
