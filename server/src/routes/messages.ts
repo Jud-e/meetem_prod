@@ -8,7 +8,11 @@ import { IMAGE_BODY_LIMIT, isValidJpegDataUri, MESSAGE_MAX } from '../validation
 
 const body = z.object({ replyTo: z.string().regex(/^[\w-]{1,128}$/).optional(), poll: z.boolean().optional(), text: z.string().optional(), imageData: z.string().optional() }).strict();
 
-export function messagesRouter(store: Store, config: Config, push: PushSender): Router {
+/** Cloud Run sets K_SERVICE. Set PUSH_AWAIT=true on any other host that pauses the CPU between requests. */
+const PUSH_WAIT_MS = 2500;
+const awaitPushDefault = () => !!process.env.K_SERVICE || process.env.PUSH_AWAIT === 'true';
+
+export function messagesRouter(store: Store, config: Config, push: PushSender, awaitPush = awaitPushDefault()): Router {
   const r = Router();
   // At most 5 messages per 10 s and 40 per minute per account.
   const burst = perUser(10_000, 5, 'You are sending messages too fast.');
@@ -63,9 +67,16 @@ export function messagesRouter(store: Store, config: Config, push: PushSender): 
       ...(parsed.data.poll ? { votes: [0, 0, 0] } : {}),
       ...(imageData ? { imageData } : {}),
     });
-    res.status(201).json({ id });
-    // After replying, so a slow push service never delays sending a message.
-    void notifyNewMessage({ store, push, config }, group, { uid, name: profile.username }, { text, hasPhoto: imageData !== undefined });
+    const notify = notifyNewMessage({ store, push, config }, group, { uid, name: profile.username }, { text, hasPhoto: imageData !== undefined });
+    if (awaitPush) {
+      // Serverless hosts (Cloud Run) pause the CPU once the reply is sent, so send the push first, but never wait long.
+      await Promise.race([notify, new Promise((resolve) => setTimeout(resolve, PUSH_WAIT_MS))]);
+      res.status(201).json({ id });
+    } else {
+      // A normal server: reply first, so a slow push service never delays sending a message.
+      res.status(201).json({ id });
+      void notify;
+    }
   });
   return r;
 }

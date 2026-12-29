@@ -1,12 +1,12 @@
 import { Pop } from '@/components/Motion';
-import { Ionicons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
-import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
-import { useMeetEmColors } from './MeetEmUI';
 import { categoryMeta } from '@/data/categories';
 import { eventImage } from '@/data/categoryImages';
 import { formatClock, nextStart } from '@/data/eventTime';
 import type { EventItem } from '@/types/models';
+import { Ionicons } from '@expo/vector-icons';
+import { useRouter } from 'expo-router';
+import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useMeetEmColors } from './MeetEmUI';
 
 type Props = {
   event: EventItem; now: number; width?: number; saved?: boolean; host?: boolean;
@@ -17,8 +17,10 @@ export function SocialEventCard({ event, now, width, saved, host, onSave, busy, 
   const c = useMeetEmColors();
   const router = useRouter();
   const date = new Date(nextStart(event, now));
-  const day = date.toLocaleDateString('en-CA', { weekday: 'short', month: 'short', day: 'numeric',
-    ...(date.getFullYear() !== new Date(now).getFullYear() ? { year: 'numeric' as const } : {}) });
+  const day = date.toLocaleDateString('en-CA', {
+    weekday: 'short', month: 'short', day: 'numeric',
+    ...(date.getFullYear() !== new Date(now).getFullYear() ? { year: 'numeric' as const } : {})
+  });
   const when = day + ' · ' + formatClock(date.getHours(), date.getMinutes());
   const cost = event.priceCents == null ? '' : event.priceCents === 0 ? 'Free' : '$' + (event.priceCents / 100).toFixed(2);
   const place = event.venue || categoryMeta(event.category).label;
@@ -29,12 +31,17 @@ export function SocialEventCard({ event, now, width, saved, host, onSave, busy, 
   return <View style={[s.card, { width, minWidth: width, backgroundColor: c.surface, borderColor: c.border }]}>
     <Pressable accessibilityRole="button" accessibilityLabel={[event.name, when, place, cost, status].filter(Boolean).join(', ')}
       onPress={open} style={({ pressed }) => [!width && s.inline, pressed && { opacity: 0.75 }]}>
-      {event.imageData
+      <Image
+        source={eventImage(event)}
+        resizeMode="cover"
+        style={width ? s.cover : s.thumb}
+      />
+      {/* {event.imageData
         ? <Image source={eventImage(event)} resizeMode="cover" style={width ? s.cover : s.thumb} />
         : <View style={[width ? s.cover : s.thumb, s.placeholder, { backgroundColor: categoryMeta(event.category).color + '18' }]}>
           <View style={[s.orbit, { borderColor: categoryMeta(event.category).color + '26' }]} />
           <Text style={{ fontSize: width ? 46 : 30 }}>{categoryMeta(event.category).emoji}</Text>
-        </View>}
+        </View>} */}
       <View style={[s.copy, !width && { flex: 1 }, !!onSave && !width && { paddingRight: 46 }]}>
         <Text numberOfLines={1} style={[s.when, { color: c.accent }]}>{when}</Text>
         <Text numberOfLines={2} style={[s.title, { color: c.text }]}>{event.name}</Text>

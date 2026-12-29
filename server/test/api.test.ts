@@ -1054,3 +1054,31 @@ describe('opt-in familiar faces', () => {
     await request(s.app).get('/v1/events/future/familiar').expect(401);
   });
 });
+
+describe('push on serverless hosts', () => {
+  it('with PUSH_AWAIT the push is sent before the reply (the CPU may pause after it)', async () => {
+    process.env.PUSH_AWAIT = 'true';
+    try {
+      const s = setup();
+      await s.store.addPushToken('bob', 'ExponentPushToken[bobbobbobbobbobbob12]');
+      await request(s.app).post('/v1/groups/g1/messages').set(s.as('alice')).send({ text: 'hi' }).expect(201);
+      expect(s.sent).toHaveLength(1);
+    } finally {
+      delete process.env.PUSH_AWAIT;
+    }
+  });
+  it('a hanging push service does not hold the reply for long', async () => {
+    process.env.PUSH_AWAIT = 'true';
+    try {
+      const s = setup();
+      await s.store.addPushToken('bob', 'ExponentPushToken[bobbobbobbobbobbob12]');
+      const hang: PushSender = { send: () => new Promise(() => {}) };
+      const app = createApp({ store: s.store, auth: fakeAuth(), config: s.config, push: hang });
+      const t = Date.now();
+      await request(app).post('/v1/groups/g1/messages').set(s.as('alice')).send({ text: 'hi' }).expect(201);
+      expect(Date.now() - t).toBeLessThan(4000);
+    } finally {
+      delete process.env.PUSH_AWAIT;
+    }
+  });
+});
