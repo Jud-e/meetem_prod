@@ -1,3 +1,5 @@
+import { FamiliarFaces } from '@/components/FamiliarFaces';
+import { Skeleton } from '@/components/Motion';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
@@ -135,6 +137,7 @@ export default function EventDetailScreen() {
   </View>;
 
   const ev = event;
+  const isHost = ev.isUgc && !!uid && ev.createdBy === uid;
   const myGroup = groups.find(g => g.memberIds.includes(uid));
   const eligible = canCreateGroup(ev);
   const allFull = groups.length > 0 && groups.every(g => g.memberCount >= groupLimit(g));
@@ -245,6 +248,9 @@ export default function EventDetailScreen() {
 
           <View style={[s.detailCard, { backgroundColor: c.surface, borderColor: c.border }]}>
             <DetailRow icon="calendar-outline" label="Date & time" value={timeLabel} detail={nextLabel} />
+            {ev.priceCents != null && <DetailRow icon="pricetag-outline" label="Per person"
+              value={ev.priceCents === 0 ? 'Free' : '$' + (ev.priceCents / 100).toFixed(2) + ' CAD'} />}
+            {!!ev.setting && <DetailRow icon="compass-outline" label="Setting" value={ev.setting} />}
             {!!ev.venue && <>
               <View style={[s.cardDivider, { backgroundColor: c.border }]} />
               <DetailRow icon="location-outline" label="Location" value={ev.venue} />
@@ -282,11 +288,18 @@ export default function EventDetailScreen() {
             <Notice icon="people-outline">Needs {INTEREST_THRESHOLD}+ interested before a group can be created.</Notice>
           )}
 
+          {isHost && (
+            <ActionButton label="Edit or cancel event" icon="create-outline" secondary
+              onPress={() => router.push({ pathname: '/edit-event', params: { id: ev.id } })} />
+          )}
+
           <View style={[s.divider, { backgroundColor: c.border }]} />
           <Text accessibilityRole="header" style={[s.sectionTitle, { color: c.text }]}>Groups</Text>
 
+          {!!groups.length && <FamiliarFaces key={uid + ':' + ev.id} eventId={ev.id} />}
+
           {loadingGroups ? (
-            <ActivityIndicator color={c.accent} style={{ marginVertical: 24 }} />
+            <Skeleton rows={1}/>
           ) : myGroup ? (
             <View style={[s.myGroup, { backgroundColor: c.surface, borderColor: c.border }]}>
               <View style={[s.detailIcon, { backgroundColor: c.soft }]}>

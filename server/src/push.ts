@@ -64,7 +64,8 @@ export async function notifyNewMessage(
 
     const others = group.memberIds.filter((m) => m !== sender.uid);
     const blockers = new Set(await store.blockersOf(sender.uid, others));
-    const recipients = others.filter((m) => !blockers.has(m) && now - (lastSent.get(`${m}:${group.id}`) ?? 0) >= THROTTLE_MS);
+    const muted = new Set(await store.mutedUsers(others, group.id));
+    const recipients = others.filter((m) => !muted.has(m) && !blockers.has(m) && now - (lastSent.get(`${m}:${group.id}`) ?? 0) >= THROTTLE_MS);
     if (recipients.length === 0) return;
 
     const targets = await store.getPushTargets(recipients);

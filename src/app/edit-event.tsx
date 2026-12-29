@@ -1,3 +1,4 @@
+import { EventOptions, parsePrice, type Setting } from '@/components/EventOptions';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -28,6 +29,8 @@ export default function EditEventScreen() {
 
   const start = event ? new Date(event.time) : new Date();
   const [name, setName] = useState(event?.name ?? '');
+  const [price, setPrice] = useState(event?.priceCents == null ? '' : String(event.priceCents / 100));
+  const [setting, setSetting] = useState<Setting | undefined>(event?.setting);
   const [venue, setVenue] = useState(event?.venue ?? '');
   const [category, setCategory] = useState<EventCategory>(event?.category ?? 'games');
   const [dayOffset, setDayOffset] = useState(0);
@@ -79,10 +82,14 @@ export default function EditEventScreen() {
   async function handleSave() {
     if (!event || submissionRef.current || photoRef.current) return;
     if (name.trim().length < 3) return setError('Give your event a name (3+ characters).');
+    const priceCents = parsePrice(price);
+    if (Number.isNaN(priceCents)) return setError('Enter a price from $0 to $99,999.99 with up to two decimal places.');
     if (venue.trim().length < 3) return setError('Name the public place where people will meet.');
 
     // Send only what changed, so the server only notifies people about real changes.
     const changes: EventChanges = {};
+    if (priceCents !== event.priceCents) changes.priceCents = priceCents ?? null;
+    if (setting !== event.setting) changes.setting = setting ?? null;
     if (name.trim() !== event.name) changes.name = name.trim();
     if (venue.trim() !== (event.venue ?? '')) changes.venue = venue.trim();
     if (category !== event.category) changes.category = category;
@@ -163,6 +170,8 @@ export default function EditEventScreen() {
         <Field label="Event name" icon="calendar-outline" value={name} onChangeText={setName} editable={!saving} />
         <Field label="Public place" icon="location-outline" value={venue} onChangeText={setVenue} editable={!saving} />
       </Section>
+
+      <EventOptions price={price} setPrice={setPrice} setting={setting} setSetting={setSetting} disabled={saving} />
 
       <Section title="Topic">
         <View style={s.wrap}>

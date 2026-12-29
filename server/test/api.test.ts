@@ -4,8 +4,8 @@ import { createApp } from '../src/app.js';
 import { AuthProvider } from '../src/auth.js';
 import { Config } from '../src/config.js';
 import { MemoryStore } from '../src/memoryStore.js';
-import { PushMessage, PushSender, resetPushThrottle } from '../src/push.js';
 import { purgeOldReports } from '../src/purgeReports.js';
+import { PushMessage, PushSender, resetPushThrottle } from '../src/push.js';
 import { checkUsername } from '../src/validation.js';
 
 const DAY = 86_400_000;
@@ -59,6 +59,7 @@ function setup(overrides: Partial<Config> = {}, created: Record<string, number> 
 beforeEach(() => {
   clock = 1_800_000_000_000;
   deletedAuth.length = 0;
+  for (const k of Object.keys(disabledAuth)) delete disabledAuth[k];
   resetPushThrottle();
 });
 
@@ -643,6 +644,20 @@ describe('editing and cancelling an event', () => {
     return res.body.id as string;
   }
 
+  it('supports filter metadata and rejects invalid prices and settings', async () => {
+    const s = setup();
+    const res = await request(s.app).post('/v1/events').set(s.as('alice'))
+      .send(mk({ priceCents: 0, setting: 'Outdoor' })).expect(201);
+    const id = res.body.id;
+    const data = () => s.store.events.find(x => x.id === id)?.data;
+    expect(data()).toMatchObject({ priceCents: 0, setting: 'Outdoor' });
+    const patch = (value: object) => request(s.app).patch('/v1/events/' + id).set(s.as('alice')).send(value);
+    await patch({ priceCents: -1 }).expect(400);
+    await patch({ setting: 'invalid' }).expect(400);
+    await patch({ priceCents: 1250, setting: 'Both' }).expect(200);
+    expect(data()).toMatchObject({ priceCents: 1250, setting: 'Both' });
+  });
+
   it('the host can change the details', async () => {
     const s = setup();
     const id = await make(s);
@@ -817,5 +832,253 @@ describe('moderation tools', () => {
     await m.removeMessage('g1', s.store.messages[0]!.id);
     expect(s.store.messages[0]!.message.text).toBe('[removed by a moderator]');
     await expect(m.removeMessage('g1', 'nope')).rejects.toThrow();
+  });
+});
+
+describe('moderation command line', () => {
+  async function cli() {
+    const { run } = await import('../src/admin/commands.js');
+    const { Moderation } = await import('../src/admin/moderation.js');
+    const s = setup();
+    const out: string[] = [];
+    const exec = (...argv: string[]) => run(argv, new Moderation(s.store, fakeAuth(), () => clock), (...a) => void out.push(a.join(' ')));
+    return { s, out, exec };
+  }
+  it('ban without --yes only shows the person and changes nothing', async () => {
+    const { s, out, exec } = await cli();
+    await exec('ban', 'carol', 'rude');
+    expect(out.join('\n')).toContain('--yes');
+    expect(s.store.profiles.get('carol')!.banned).toBeUndefined();
+    expect(s.store.groups.get('g1')!.memberIds).toContain('carol');
+    expect(disabledAuth.carol).toBeUndefined();
+  });
+  it('ban --yes bans, and the reason is everything between the person and the flag', async () => {
+    const { s, exec } = await cli();
+    await exec('ban', 'carol', 'rude', 'in', 'chat', '--yes');
+    expect(s.store.profiles.get('carol')!.banned).toBe(true);
+    expect(disabledAuth.carol).toBe(true);
+  });
+  it('reports defaults to open, --resolved and --all switch, --limit caps the list', async () => {
+    const { s, out, exec } = await cli();
+    for (const [by, who] of [['alice', 'carol'], ['bob', 'dave'], ['dave', 'alice']] as const) {
+      clock += 1000;
+      await request(s.app).post('/v1/groups/g1/reports').set(s.as(by)).send({ reportedUserId: who, reason: 'spam' });
+    }
+    await exec('reports');
+    expect(out.filter((l) => l.startsWith('['))).toHaveLength(3);
+    out.length = 0;
+    await exec('reports', '--limit', '2');
+    expect(out.filter((l) => l.startsWith('['))).toHaveLength(2);
+    const id = (await s.store.listReports({ status: 'open', limit: 1 }))[0]!.id;
+    await exec('resolve', id, 'handled', 'it');
+    out.length = 0;
+    await exec('reports', '--resolved');
+    expect(out.join('\n')).toContain('handled it');
+    out.length = 0;
+    await exec('reports', '--all');
+    expect(out.filter((l) => l.startsWith('['))).toHaveLength(3);
+  });
+  it('commands that need an argument say what is missing; unknown commands print help', async () => {
+    const { out, exec } = await cli();
+    await expect(exec('resolve')).rejects.toThrow(/report id/);
+    await expect(exec('ban')).rejects.toThrow(/user/);
+    await exec('nonsense');
+    expect(out.join('\n')).toContain('MeetEm moderation tool');
+  });
+  it('verify, unverify, hide-event and clear-strikes go through', async () => {
+    const { s, out, exec } = await cli();
+    s.store.profiles.set('bob', { username: 'bob', strikes: 2 });
+    await exec('verify', 'bob');
+    expect(s.store.profiles.get('bob')!.verified).toBe(true);
+    await exec('unverify', 'bob');
+    expect(s.store.profiles.get('bob')!.verified).toBe(false);
+    await exec('clear-strikes', 'bob');
+    expect(s.store.profiles.get('bob')!.strikes).toBe(0);
+    await expect(exec('hide-event', 'nope')).rejects.toThrow(/No event/);
+    expect(out.length).toBeGreaterThan(0);
+  });
+});
+
+describe('request size limits on editing', () => {
+  const body = () => ({ name: 'Board games', category: 'games', time: new Date(clock + DAY).toISOString(), lat: 49.2, lng: -122.9, venue: 'Queens Park', publicPlace: true });
+  it('accepts a realistic cover photo (~200 KB) when editing, rejects one over the limit', async () => {
+    const s = setup();
+    const id = (await request(s.app).post('/v1/events').set(s.as('alice')).send(body()).expect(201)).body.id;
+    const big = 'data:image/jpeg;base64,/9j/' + 'A'.repeat(200_000);
+    await request(s.app).patch(`/v1/events/${id}`).set(s.as('alice')).send({ imageData: big }).expect(200);
+    expect(s.store.events.find((e) => e.id === id)!.data!.imageData).toBe(big);
+    const tooBig = 'data:image/jpeg;base64,/9j/' + 'A'.repeat(260_000);
+    await request(s.app).patch(`/v1/events/${id}`).set(s.as('alice')).send({ imageData: tooBig }).expect(400);
+    const huge = 'data:image/jpeg;base64,/9j/' + 'A'.repeat(600_000);
+    await request(s.app).patch(`/v1/events/${id}`).set(s.as('alice')).send({ imageData: huge }).expect(413);
+  });
+  it('an anonymous caller cannot make the server read a big edit body', async () => {
+    const s = setup();
+    const res = await request(s.app).patch('/v1/events/x').send({ imageData: 'A'.repeat(300_000) });
+    expect(res.status).toBe(401);
+  });
+  it('editing is rate limited per person', async () => {
+    const s = setup();
+    const id = (await request(s.app).post('/v1/events').set(s.as('alice')).send(body()).expect(201)).body.id;
+    for (let i = 0; i < 20; i++) await request(s.app).patch(`/v1/events/${id}`).set(s.as('alice')).send({ category: i % 2 ? 'food' : 'games' }).expect(200);
+    await request(s.app).patch(`/v1/events/${id}`).set(s.as('alice')).send({ category: 'tech' }).expect(429);
+  });
+});
+
+describe('request log', () => {
+  it('logs one safe line per request: no tokens, bodies or query strings; shows the reason for a refusal', async () => {
+    const lines: string[] = [];
+    const store = new MemoryStore();
+    store.groups.set('g1', { id: 'g1', memberIds: ['alice'], excludedUserIds: [] });
+    store.profiles.set('alice', { username: 'alice' });
+    const app = createApp({ store, auth: fakeAuth(), config: { appCheckEnforce: false, reportMinAccountAgeMs: 0, usernameHoldMs: DAY, pushPreview: true, now: () => clock }, log: (l) => lines.push(l) });
+    await request(app).post('/v1/groups/g1/messages?x=secret').set('Authorization', 'Bearer tok-alice').send({ text: 'private words' }).expect(201);
+    await request(app).post('/v1/groups/g1/messages').send({ text: 'hi' }).expect(401);
+    const all = lines.join('\n');
+    expect(lines[0]).toMatch(/^POST \/v1\/groups\/g1\/messages 201 \d+ms uid=alice$/);
+    expect(lines[1]).toMatch(/401 \d+ms uid=-/);
+    expect(all).not.toContain('secret');
+    expect(all).not.toContain('private words');
+    expect(all).not.toContain('tok-alice');
+  });
+});
+describe('group arrivals', () => {
+  function arrivalSetup() {
+    const s = setup();
+    s.store.groups.get('g1')!.eventId = 'e';
+    s.store.events.push({ id: 'e', time: new Date(clock + 3600000).toISOString() });
+    return s;
+  }
+  it('uses one current status per member, respects blocks and returns totals only', async () => {
+    const s = arrivalSetup();
+    const url = '/v1/groups/g1/arrival';
+    const start = clock + 3600000;
+    for (const status of ['way', 'arrived']) {
+      await request(s.app).post(url).set(s.as('alice')).send({ start, status }).expect(200);
+    }
+    const read = () => request(s.app).get(url).query({ start }).set(s.as('bob'));
+    expect((await read()).body).toEqual({ counts: { way: 0, arrived: 1, late: 0, out: 0 }, mine: null });
+    s.store.blocks.set('alice', ['bob']);
+    expect((await read()).body.counts.arrived).toBe(0);
+    await request(s.app).post(url).set(s.as('eve')).send({ start, status: 'way' }).expect(403);
+    await request(s.app).post(url).set(s.as('alice')).send({ start, status: 'way', lat: 42 }).expect(400);
+    await request(s.app).post(url).set(s.as('alice')).send({ start: clock, status: 'way' }).expect(409);
+    clock += 7200001;
+    await read().expect(409);
+  });
+});
+
+describe('group chat tools', () => {
+  it('limits votes to members and replaces or retracts a selection atomically', async () => {
+    const s = setup();
+    const send = (body: object) => request(s.app).post('/v1/groups/g1/messages').set(s.as('alice')).send(body);
+    const { body: { id } } = await send({ text: 'Meet at the gate?', poll: true }).expect(201);
+    const choose = (who: string, index: number, kind = 'votes') =>
+      request(s.app).post('/v1/groups/g1/action').set(s.as(who)).send({ messageId: id, kind, index });
+    await choose('eve', 1).expect(403);
+    await choose('bob', 3).expect(409);
+    await choose('bob', 1).expect(200);
+    await choose('bob', 0).expect(200);
+    await choose('alice', 0).expect(200);
+    await choose('alice', 0).expect(200);
+    await choose('bob', 2, 'reactions').expect(200);
+    expect(s.store.messages[0]!.message).toMatchObject({ votes: [1, 0, 0], reactions: [0, 0, 1, 0] });
+    await send({ text: 'Great!', replyTo: id }).expect(201);
+    expect(s.store.messages[1]!.message.replyTo).toBe(id);
+    await s.store.removeMessage('g1', id);
+    await choose('bob', 0).expect(409);
+  });
+  it('mutes group pushes for one account without leaving', async () => {
+    const s = setup();
+    await s.store.addPushToken('bob', 'token-bob');
+    await request(s.app).post('/v1/groups/g1/mute').set(s.as('bob')).send({ muted: true }).expect(200);
+    await request(s.app).post('/v1/groups/g1/messages').set(s.as('alice')).send({ text: 'Hello' }).expect(201);
+    await new Promise(resolve => setImmediate(resolve));
+    expect(s.sent).toEqual([]);
+    await request(s.app).get('/v1/groups/g1/mute').set(s.as('bob')).expect({ muted: true });
+  });
+});
+
+describe('private passport', () => {
+  it('credits one check-in per session and never shares another account’s progress', async () => {
+    const s = setup();
+    const row = { groupId: 'g1', eventId: 'e1', status: 'arrived' as const, start: clock, updatedAt: clock, category: 'music' };
+    await s.store.putArrival('alice', row);
+    await s.store.putArrival('alice', { ...row, groupId: 'g2' });
+    await s.store.putArrival('alice', { ...row, start: clock + DAY });
+    await s.store.putArrival('alice', { ...row, eventId: 'e2', start: clock - DAY, status: 'way' });
+    const passport = (uid: string) => request(s.app).get('/v1/me/passport').set(s.as(uid));
+    expect((await passport('alice')).body).toMatchObject({ visits: 1, xp: 35, month: 1, topics: 1 });
+    expect((await passport('bob')).body).toMatchObject({ visits: 0, xp: 0 });
+    clock += DAY;
+    expect((await passport('alice')).body).toMatchObject({ visits: 2, xp: 60 });
+    await s.store.deleteUserData('alice', clock, DAY);
+    expect(await s.store.arrivalHistory('alice')).toEqual([]);
+  });
+});
+
+describe('opt-in familiar faces', () => {
+  it('counts only shared check-ins, honours both blocks and never returns identities', async () => {
+    const s = setup();
+    s.store.events.push({ id: 'future', time: new Date(clock + DAY).toISOString() });
+    for (const id of ['one','two']) s.store.groups.set(id, {
+      id, eventId: 'future', memberIds: ['alice','bob','carol','dave'], excludedUserIds: [],
+    });
+    const opt = (uid: string, enabled: boolean) => request(s.app).post('/v1/me/familiar').set(s.as(uid)).send({ enabled }).expect(200);
+    const read = async (count: number) => {
+      await request(s.app).get('/v1/events/future/familiar').set(s.as('alice')).expect(200, { count });
+    };
+    for (const uid of ['alice','bob','carol','dave']) {
+      await s.store.putArrival(uid, { groupId: 'g1', eventId: 'old', start: clock - (uid === 'dave' ? 2 : 1) * DAY,
+        updatedAt: clock - DAY, category: 'arts', status: uid === 'carol' ? 'way' : 'arrived' });
+    }
+    await read(0);
+    await opt('bob', true);
+    await read(0);
+    await opt('alice', true);
+    await opt('carol', true);
+    await opt('dave', true);
+    await read(1);
+    s.store.blocks.set('bob', ['alice']);
+    await read(0);
+    s.store.blocks.clear();
+    s.store.blocks.set('alice', ['bob']);
+    await read(0);
+    s.store.blocks.clear();
+    await opt('bob', false);
+    await read(0);
+    await opt('bob', true);
+    s.store.groups.get('g1')!.memberIds = ['alice'];
+    await read(0);
+    await request(s.app).post('/v1/me/familiar').set(s.as('alice')).send({ enabled: true, uid: 'bob' }).expect(400);
+    await request(s.app).get('/v1/events/future/familiar').expect(401);
+  });
+});
+
+describe('push on serverless hosts', () => {
+  it('with PUSH_AWAIT the push is sent before the reply (the CPU may pause after it)', async () => {
+    process.env.PUSH_AWAIT = 'true';
+    try {
+      const s = setup();
+      await s.store.addPushToken('bob', 'ExponentPushToken[bobbobbobbobbobbob12]');
+      await request(s.app).post('/v1/groups/g1/messages').set(s.as('alice')).send({ text: 'hi' }).expect(201);
+      expect(s.sent).toHaveLength(1);
+    } finally {
+      delete process.env.PUSH_AWAIT;
+    }
+  });
+  it('a hanging push service does not hold the reply for long', async () => {
+    process.env.PUSH_AWAIT = 'true';
+    try {
+      const s = setup();
+      await s.store.addPushToken('bob', 'ExponentPushToken[bobbobbobbobbobbob12]');
+      const hang: PushSender = { send: () => new Promise(() => {}) };
+      const app = createApp({ store: s.store, auth: fakeAuth(), config: s.config, push: hang });
+      const t = Date.now();
+      await request(app).post('/v1/groups/g1/messages').set(s.as('alice')).send({ text: 'hi' }).expect(201);
+      expect(Date.now() - t).toBeLessThan(4000);
+    } finally {
+      delete process.env.PUSH_AWAIT;
+    }
   });
 });

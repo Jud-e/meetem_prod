@@ -1,6 +1,5 @@
 import {
   collection,
-  deleteDoc,
   doc,
   onSnapshot,
   query,
@@ -92,6 +91,8 @@ export type NewEventInput = {
   lat: number;
   lng: number;
   schedule?: EventSchedule;
+  priceCents?: number;
+  setting?: 'Indoor' | 'Outdoor' | 'Both';
   venue?: string;
   publicPlace?: boolean;
   imageData?: string; // data:image/jpeg;base64,...
@@ -108,6 +109,8 @@ export async function createEvent(input: NewEventInput, _userId?: string): Promi
     time: input.time,
     lat: input.lat,
     lng: input.lng,
+    priceCents: input.priceCents,
+    setting: input.setting,
     venue: (input.venue ?? '').trim(),
     publicPlace: true, // the form requires it; the server insists on it
   };
@@ -118,6 +121,9 @@ export async function createEvent(input: NewEventInput, _userId?: string): Promi
 }
 
 export type EventChanges = {
+  priceCents?: number | null;
+  setting?: 'Indoor' | 'Outdoor' | 'Both' | null;
+
   name?: string;
   category?: EventCategory;
   time?: string; // ISO

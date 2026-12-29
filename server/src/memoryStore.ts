@@ -1,3 +1,5 @@
+import { updateCounts, Kind } from './chatActions.js';
+import type { Arrival } from './store.js';
 import { EventPatch, ReportRow, UserSummary, EventInfo, HostStats, NewEvent, NewGroup, PushTarget, ClaimResult, FileReportInput, FileReportResult, GroupRecord, NewMessage, ProfileRecord, Store } from './store.js';
 
 type UsernameDoc = { ownerId: string; heldUntil?: number; previousOwnerId?: string };
@@ -18,12 +20,59 @@ export class MemoryStore implements Store {
   blocks = new Map<string, string[]>();
   private seq = 0;
 
+  checkins = new Map<string, Map<string, Arrival>>();
+  async blockedBy(uid: string) { return this.blocks.get(uid) ?? []; }
+  recognition = new Set<string>();
+  async setRecognition(uid: string, enabled: boolean) {
+    if (enabled) this.recognition.add(uid);
+    else this.recognition.delete(uid);
+  }
+  async optedIn(uids: string[]) {
+    return uids.filter(uid => this.recognition.has(uid) && !this.profiles.get(uid)?.banned);
+  }
+  async arrivalHistory(uid: string) {
+    return [...(this.checkins.get(uid)?.values() ?? [])].filter(row => row.status === 'arrived');
+  }
+  async putArrival(uid: string, row: Arrival) {
+    const rows = this.checkins.get(uid) ?? new Map<string, Arrival>();
+    rows.set(row.groupId + '_' + row.start, row);
+    this.checkins.set(uid, rows);
+  }
+  async arrivals(uids: string[], groupId: string, start: number) {
+    const result = new Map<string, Arrival>();
+    for (const uid of uids) {
+      const row = this.checkins.get(uid)?.get(groupId + '_' + start);
+      if (row) result.set(uid, row);
+    }
+    return result;
+  }
+
   async getProfile(uid: string) {
     return this.profiles.get(uid) ?? null;
   }
   async getGroup(groupId: string) {
     return this.groups.get(groupId) ?? null;
   }
+  choices = new Map<string, number>();
+  muted = new Set<string>();
+  async choose(group: string, message: string, uid: string, kind: Kind, index: number) {
+    const m = this.messages.find(x => x.groupId === group && x.id === message)?.message;
+    const key = [uid, group, message, kind].join('/');
+    const next = m && updateCounts(m, kind, index, this.choices.get(key));
+    if (!m || !next) return null;
+    m[kind] = next.counts;
+    if (next.selected === null) this.choices.delete(key);
+    else this.choices.set(key, index);
+    return { selected: next.selected };
+  }
+  async setMuted(uid: string, group: string, muted: boolean) {
+    if (muted) this.muted.add(uid + '/' + group);
+    else this.muted.delete(uid + '/' + group);
+  }
+  async mutedUsers(uids: string[], group: string) {
+    return uids.filter(uid => this.muted.has(uid + '/' + group));
+  }
+
   async addMessage(groupId: string, message: NewMessage) {
     const id = `m${++this.seq}`;
     this.messages.push({ groupId, id, message });
@@ -82,6 +131,8 @@ export class MemoryStore implements Store {
     const name = this.profiles.get(uid)?.username;
     if (name) this.usernames.set(name, { ownerId: uid, heldUntil: now + holdMs, previousOwnerId: uid });
     this.profiles.delete(uid);
+    this.checkins.delete(uid);
+    this.recognition.delete(uid);
     this.blocks.delete(uid);
     this.pushTokens.delete(uid);
     for (const g of this.groups.values()) g.memberIds = g.memberIds.filter((m) => m !== uid);
@@ -123,7 +174,7 @@ export class MemoryStore implements Store {
       interestCount: this.stats.get(e.id) ?? 0,
       ...(e.createdBy ? { createdBy: e.createdBy } : {}),
       ...(e.time ? { time: e.time } : {}),
-      ...(e.data ? { venue: e.data.venue, lat: e.data.lat, lng: e.data.lng } : {}),
+      ...(e.data ? { venue: e.data.venue, category: e.data.category, schedule: e.data.schedule, lat: e.data.lat, lng: e.data.lng } : {}),
       cancelled: e.cancelled === true,
       hidden: e.hidden === true,
     };

@@ -9,6 +9,12 @@ export default function SuccessScreen() {
   const router = useRouter();
   const firstName = auth?.currentUser?.displayName || 'there';
 
+  // Clear the welcome/login/sign-up screens from the history so Back on the map leaves the app instead of returning to them.
+  function startExploring() {
+    if (router.canDismiss()) router.dismissAll();
+    router.replace('/map');
+  }
+
   return <FormPage>
     <View style={s.center}>
       <View style={[s.ring, { backgroundColor: c.soft }]}>
@@ -19,7 +25,7 @@ export default function SuccessScreen() {
       <Text accessibilityRole="header" style={[s.title, { color: c.text }]}>You're all set, {firstName}!</Text>
       <Text style={[s.subtitle, { color: c.muted }]}>Explore events nearby, find something you enjoy and meet people who share your interests.</Text>
     </View>
-    <ActionButton label="Start exploring" icon="arrow-forward" onPress={() => router.replace('/map')} />
+    <ActionButton label="Start exploring" icon="arrow-forward" onPress={startExploring} />
   </FormPage>;
 }
 

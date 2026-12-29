@@ -1,72 +1,55 @@
 import { onAuthStateChanged } from 'firebase/auth';
-import { useEffect, useMemo, useState } from 'react';
+import { createContext, createElement, ReactNode, useContext, useEffect, useMemo, useState } from 'react';
+import { Platform } from 'react-native';
 import { mockEvents } from '@/data/mockEvents';
 import { auth } from '@/services/firebase';
 import { subscribeToEvents, subscribeToEventStats, subscribeToMyInterests } from '@/services/eventService';
-import { EventItem } from '@/types/models';
+import { subscribeToMyGroups } from '@/services/groupService';
+import type { EventItem, Group } from '@/types/models';
 
-/**
- * All events: built-in samples + Firestore events (Firestore wins on matching ids), with each
- * event's interestCount = base count + live interest taps.
- */
-// Last values received, so a screen that mounts later starts with data instead of flashing empty.
-let cachedRemote: EventItem[] = [];
-let cachedStats: Record<string, number> = {};
-let cachedInterests: Set<string> = new Set();
+function emptyAccount(uid?: string) {
+  return { uid, interests: new Set<string>(), groups: [] as Group[], events: [] as EventItem[],
+    stats: {} as Record<string, number>, pending: !!uid, waitingGroups: !!uid, waitingInterests: !!uid };
+}
 
-export function useEvents(): EventItem[] {
-  const [remote, setRemote] = useState<EventItem[]>(cachedRemote);
-  const [stats, setStats] = useState<Record<string, number>>(cachedStats);
+const Account = createContext(emptyAccount());
 
+// Every tab sees the same snapshot. Discard the previous account before attaching new listeners.
+export function EventProvider({ children }: { children: ReactNode }) {
+  // Sample dates are relative to startup. Render them only after web hydration.
+  const [ready, setReady] = useState(Platform.OS !== 'web');
+  const [data, set] = useState(() => emptyAccount(auth?.currentUser?.uid));
   useEffect(() => {
-    // Wait for sign-in: Firestore rules only allow signed-in reads.
+    setReady(true);
     if (!auth) return;
-    let unsubs: (() => void)[] = [];
-    const stop = onAuthStateChanged(auth, (user) => {
-      unsubs.forEach((u) => u());
-      unsubs = [];
-      if (!user) {
-        setRemote([]);
-        setStats({});
-        return;
-      }
-      unsubs = [
-        subscribeToEvents((e) => setRemote((cachedRemote = e))),
-        subscribeToEventStats((st) => setStats((cachedStats = st))),
+    let stop: (() => void)[] = [];
+    const unsubscribe = onAuthStateChanged(auth, user => {
+      stop.forEach(fn => fn());
+      stop = [];
+      set(emptyAccount(user?.uid));
+      if (!user) return;
+      const update = (patch: Partial<typeof data>) =>
+        set(previous => previous.uid === user.uid ? { ...previous, ...patch } : previous);
+      stop = [
+        subscribeToEvents(events => update({ events, pending: false })),
+        subscribeToEventStats(stats => update({ stats })),
+        subscribeToMyInterests(user.uid, interests => update({ interests, waitingInterests: false })),
+        subscribeToMyGroups(user.uid, groups => update({ groups, waitingGroups: false })),
       ];
     });
-    return () => {
-      stop();
-      unsubs.forEach((u) => u());
-    };
+    return () => { unsubscribe(); stop.forEach(fn => fn()); };
   }, []);
-
-  return useMemo(() => {
-    const byId = new Map<string, EventItem>();
-    mockEvents.forEach((e) => byId.set(e.id, e));
-    remote.forEach((e) => byId.set(e.id, e));
-    return [...byId.values()]
-  .filter((e) => !e.hidden && !e.cancelled)
-  .map((e) => ({ ...e, interestCount: (e.interestCount ?? 0) + (stats[e.id] ?? 0) }));
-  }, [remote, stats]);
+  const value = useMemo(() => {
+    const byId = new Map(mockEvents.map(event => [event.id, event]));
+    for (const event of data.events) byId.set(event.id, event);
+    const events = [...byId.values()].filter(e => !e.hidden && !e.cancelled)
+      .map(e => ({ ...e, interestCount: (e.interestCount ?? 0) + (data.stats[e.id] ?? 0) }));
+    return { ...data, events };
+  }, [data]);
+  if (!ready) return createElement(Account.Provider, { value: emptyAccount() }, children);
+  return createElement(Account.Provider, { value }, children);
 }
 
-/** Ids of events the signed-in user has marked interest in. */
-export function useMyInterests(): Set<string> {
-  const [ids, setIds] = useState<Set<string>>(cachedInterests);
-  useEffect(() => {
-    if (!auth) return;
-    let unsub: (() => void) | undefined;
-    const stop = onAuthStateChanged(auth, (user) => {
-      unsub?.();
-      unsub = undefined;
-      if (!user) return setIds(new Set());
-      unsub = subscribeToMyInterests(user.uid, (set) => setIds((cachedInterests = set)));
-    });
-    return () => {
-      stop();
-      unsub?.();
-    };
-  }, []);
-  return ids;
-}
+export function useEventAccount() { return useContext(Account); }
+export function useEvents() { return useEventAccount().events; }
+export function useMyInterests() { return useEventAccount().interests; }

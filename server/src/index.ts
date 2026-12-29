@@ -15,6 +15,7 @@ const app = createApp({
   auth: firebaseAuthProvider,
   config: configFromEnv(),
   push: expoPushSender(),
+  log: (line) => console.log(new Date().toLocaleTimeString(), line),
   trustProxy: Number(process.env.TRUST_PROXY ?? 0),
 });
 

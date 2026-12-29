@@ -34,8 +34,16 @@ const goodEvent = (uid) => ({
   createdBy: uid, createdAt: Date.now(),
 });
 
-const seedEvent = (uid) => env.withSecurityRulesDisabled(async (c) => {
-  const ref = doc(collection(c.firestore(), 'events'));
+// withSecurityRulesDisabled() does not return the callback's value, so hand results out through a variable.
+async function seed(fn) {
+  let out;
+  await env.withSecurityRulesDisabled(async (c) => {
+    out = await fn(c.firestore());
+  });
+  return out;
+}
+const seedEvent = (uid) => seed(async (db) => {
+  const ref = doc(collection(db, 'events'));
   await setDoc(ref, goodEvent(uid));
   return ref.id;
 });
@@ -54,6 +62,10 @@ test('cannot delete a sourced (non-UGC) event even if createdBy matches', async 
 test('events cannot be updated', async () => {
   const id = await seedEvent('alice');
   await assertFails(updateDoc(doc(as('alice'), 'events', id), { name: 'Changed' }));
+});
+test('a host cannot delete their own event directly (cancelling goes through the backend)', async () => {
+  const id = await seedEvent('alice');
+  await assertFails(deleteDoc(doc(as('alice'), 'events', id)));
 });
 test("cannot delete someone else's event", async () => {
   const id = await seedEvent('alice');
@@ -136,18 +148,18 @@ test('clients cannot read report tallies (not even reporters or the reported per
 });
 test('clients cannot file or read full reports directly', async () => {
   const report = { groupId: 'g1', reporterId: 'alice', reportedUserId: 'carol', reportedName: 'carol', reason: 'spam', messageId: null, messageText: null, createdAt: Date.now() };
-  const ref = await env.withSecurityRulesDisabled((c) => addDoc(collection(c.firestore(), 'reports'), report));
+  const id = await seed(async (db) => (await addDoc(collection(db, 'reports'), report)).id);
   await assertFails(addDoc(collection(as('alice'), 'reports'), report));
-  await assertFails(getDoc(doc(as('alice'), 'reports', ref.id)));
+  await assertFails(getDoc(doc(as('alice'), 'reports', id)));
 });
 test('clients cannot send messages directly (the backend does)', () =>
   assertFails(addDoc(collection(as('alice'), 'groups/g1/messages'), { senderId: 'alice', senderName: 'alice', text: 'hi', sentAt: Date.now() })));
 test('non-members cannot read the chat', () => assertFails(getDocs(collection(as('mallory'), 'groups/g1/messages'))));
 test('messages are immutable for clients', async () => {
-  const ref = await env.withSecurityRulesDisabled((c) =>
-    addDoc(collection(c.firestore(), 'groups/g1/messages'), { senderId: 'alice', senderName: 'alice', text: 'hi', sentAt: Date.now() }));
-  await assertFails(updateDoc(doc(as('alice'), 'groups/g1/messages', ref.id), { text: 'edited' }));
-  await assertFails(deleteDoc(doc(as('alice'), 'groups/g1/messages', ref.id)));
+  const id = await seed(async (db) =>
+    (await addDoc(collection(db, 'groups/g1/messages'), { senderId: 'alice', senderName: 'alice', text: 'hi', sentAt: Date.now() })).id);
+  await assertFails(updateDoc(doc(as('alice'), 'groups/g1/messages', id), { text: 'edited' }));
+  await assertFails(deleteDoc(doc(as('alice'), 'groups/g1/messages', id)));
 });
 test('removed member can no longer read the chat', async () => {
   await env.withSecurityRulesDisabled((c) => updateDoc(doc(c.firestore(), 'groups/g1'), { memberIds: ['alice', 'bob'], memberCount: 2 }));
@@ -174,10 +186,6 @@ test('unknown collections are denied', async () => {
 });
 
 // ---------- positive tests added after the first emulator run (things users must still be able to do) ----------
-test('creator can delete their own community event', async () => {
-  const id = await seedEvent('alice');
-  await assertSucceeds(deleteDoc(doc(as('alice'), 'events', id)));
-});
 test('un-toggling interest (delete interest doc + stat -1 in one commit) works', async () => {
   const db = as('bob'); const b = writeBatch(db);
   b.delete(doc(db, 'interests/e1_bob'));

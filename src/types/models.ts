@@ -16,8 +16,11 @@ export type EventItem = {
   isUgc: boolean;
   category: EventCategory;
   schedule?: EventSchedule;
+  priceCents?: number;
+  setting?: 'Indoor' | 'Outdoor' | 'Both';
   venue?: string;
   description?: string;
+  createdAt?: number; // server timestamp in milliseconds
   createdBy?: string; // uid, set on community events
   imageData?: string; // creator's cover photo as a compressed JPEG data URI; absent = category default
   hostTier?: HostTier; // community events only; older events have none
@@ -44,6 +47,10 @@ export function groupLimit(group: Pick<Group, 'maxMembers'>): number {
 }
 
 export type ChatMessage = {
+  votes?: number[];
+  reactions?: number[];
+  replyTo?: string;
+  removedByModerator?: boolean;
   id: string;
   senderId: string;
   senderName: string;

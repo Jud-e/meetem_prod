@@ -23,6 +23,8 @@ const eventBody = z
     lat: z.number().min(-90).max(90),
     lng: z.number().min(-180).max(180),
     venue: z.string().trim().min(3).max(100),
+    priceCents: z.number().int().min(0).max(9999999).optional(),
+    setting: z.enum(['Indoor', 'Outdoor', 'Both']).optional(),
     publicPlace: z.literal(true), // community events must be at a public meeting place
     schedule: z
       .object({ weekday: z.number().int().min(0).max(6), hour: z.number().int().min(0).max(23), minute: z.number().int().min(0).max(59) })
@@ -45,6 +47,8 @@ const patchBody = z
     lat: z.number().min(-90).max(90),
     lng: z.number().min(-180).max(180),
     venue: z.string().trim().min(3).max(100),
+    priceCents: z.number().int().min(0).max(9999999).nullable(),
+    setting: z.enum(['Indoor', 'Outdoor', 'Both']).nullable(),
     schedule: SCHEDULE.nullable(),
     imageData: z.string().nullable(),
   })
@@ -100,6 +104,8 @@ export function eventsRouter(store: Store, auth: AuthProvider, config: Config, p
       lat: d.lat,
       lng: d.lng,
       venue: d.venue,
+      ...(d.priceCents !== undefined ? { priceCents: d.priceCents } : {}),
+      ...(d.setting ? { setting: d.setting } : {}),
       publicPlace: true,
       ...(d.schedule ? { schedule: d.schedule } : {}),
       ...(d.imageData ? { imageData: d.imageData } : {}),

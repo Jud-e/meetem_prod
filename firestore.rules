@@ -13,40 +13,15 @@ service cloud.firestore {
     }
 
     // ---------- Events ----------
-    // Sourced events are written by the seed script / backend (admin credentials bypass these rules).
-    // Signed-in users can only create community events, and only as themselves.
+    // Sourced and community events are written by the backend / seed script (admin credentials bypass these rules).
+    // Signed-in users can read them. Hosts cancel through the backend (it tells the group and keeps the record),
+    // and moderators hide through the admin tool, so clients cannot delete events.
     match /events/{eventId} {
       allow read: if signedIn();
-      allow create: if signedIn()
-        && request.resource.data.keys().hasOnly(['name', 'category', 'time', 'lat', 'lng', 'interestCount',
-             'isUgc', 'createdBy', 'createdAt', 'schedule', 'venue', 'publicPlace', 'imageData'])
-        && request.resource.data.createdBy == request.auth.uid
-        && request.resource.data.isUgc == true
-        && request.resource.data.time is string
-        && request.resource.data.time.size() <= 40
-        && request.resource.data.time.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}T.*')
-        && request.resource.data.createdAt is number
-        && (!('schedule' in request.resource.data) || validSchedule(request.resource.data.schedule))
-        && request.resource.data.interestCount == 0
-        && request.resource.data.name is string
-        && request.resource.data.name.size() >= 3
-        && request.resource.data.name.size() <= 80
-        && request.resource.data.category in ['sports', 'food', 'music', 'arts', 'learning', 'games', 'outdoors', 'tech']
-        && request.resource.data.lat is number
-        && request.resource.data.lat >= -90 && request.resource.data.lat <= 90
-        && request.resource.data.lng is number
-        && request.resource.data.lng >= -180 && request.resource.data.lng <= 180
-        // Community events must name a public meeting place.
-        && request.resource.data.venue is string
-        && request.resource.data.venue.size() >= 3
-        && request.resource.data.venue.size() <= 100
-        && request.resource.data.publicPlace == true
-        // Optional cover photo, stored as a compressed data URI (kept small: Firestore docs cap at 1 MB).
-        && (!('imageData' in request.resource.data)
-            || (request.resource.data.imageData is string && request.resource.data.imageData.size() < 300000
-                && request.resource.data.imageData.matches('^data:image/jpeg;base64,[A-Za-z0-9+/=]+$')));
+      // Events are created by the backend (validation, public-place rule, daily cap). Clients cannot create them.
+      allow create: if false;
       allow update: if false;
-      allow delete: if signedIn() && resource.data.isUgc == true && resource.data.createdBy == request.auth.uid;
+      allow delete: if false;
     }
 
     // ---------- Interest ----------
@@ -97,19 +72,8 @@ service cloud.firestore {
     match /groups/{groupId} {
       allow read: if signedIn();
 
-      // New group: creator is the only member, and picks a size between 2 and 20.
-      allow create: if signedIn()
-        && request.resource.data.keys().hasOnly(['eventId', 'eventName', 'memberIds', 'memberCount',
-             'maxMembers', 'excludedUserIds', 'createdAt'])
-        && request.resource.data.eventId is string && request.resource.data.eventId.size() <= 60
-        && request.resource.data.eventName is string && request.resource.data.eventName.size() <= 120
-        && request.resource.data.createdAt is number
-        && request.resource.data.memberIds == [request.auth.uid]
-        && request.resource.data.memberCount == 1
-        && request.resource.data.excludedUserIds == []
-        && request.resource.data.maxMembers is int
-        && request.resource.data.maxMembers >= 2
-        && request.resource.data.maxMembers <= 20;
+      // New groups are created by the backend (enforces size limits and the interest threshold).
+      allow create: if false;
 
       // Updates: join or leave yourself. Removing a reported member is done by the backend (admin access).
       allow update: if signedIn()

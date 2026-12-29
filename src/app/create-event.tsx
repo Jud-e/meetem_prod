@@ -1,3 +1,4 @@
+import { EventOptions, parsePrice, type Setting } from '@/components/EventOptions';
 import * as ImagePicker from 'expo-image-picker';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useMemo, useRef, useState } from 'react';
@@ -22,6 +23,8 @@ export default function CreateEventScreen() {
   const { lat, lng } = useLocalSearchParams<{ lat: string; lng: string }>();
 
   const [name, setName] = useState('');
+  const [price, setPrice] = useState('');
+  const [setting, setSetting] = useState<Setting | undefined>(undefined);
   const [venue, setVenue] = useState('');
   const [publicOk, setPublicOk] = useState(false);
   const [category, setCategory] = useState<EventCategory>('games');
@@ -81,6 +84,8 @@ export default function CreateEventScreen() {
     if (name.trim().length < 3) return setError('Give your event a name (3+ characters).');
     if (!lat || !lng || !Number.isFinite(latitude) || !Number.isFinite(longitude)) return setError('Pick a spot on the map first.');
 
+    const priceCents = parsePrice(price);
+    if (Number.isNaN(priceCents)) return setError('Enter a price from $0 to $99,999.99 with up to two decimal places.');
     if (venue.trim().length < 3) return setError('Name the public place where people will meet.');
     if (!publicOk) return setError('Confirm that this is a public place.');
 
@@ -99,7 +104,7 @@ export default function CreateEventScreen() {
           time: when.toISOString(),
           lat: latitude,
           lng: longitude,
-          venue,
+          venue, priceCents, setting,
           publicPlace: true,
           imageData: imageData ?? undefined,
           schedule: weekly ? { weekday: when.getDay(), hour, minute } : undefined,
@@ -140,6 +145,8 @@ export default function CreateEventScreen() {
           onValueChange={setPublicOk} trackColor={{ false: c.border, true: c.primary }} />
       </View>
     </Section>
+
+    <EventOptions price={price} setPrice={setPrice} setting={setting} setSetting={setSetting} disabled={saving} />
 
     <Section title="Topic">
       <View style={s.wrap}>

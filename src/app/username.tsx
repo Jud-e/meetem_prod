@@ -28,7 +28,7 @@ export default function UsernamePickScreen() {
     try {
       setError('');
       await saveUsername(clean);
-      router.push('/success');
+      router.replace('/onboarding');
     } catch (e) {
       setError(friendlyError(e));
     } finally {

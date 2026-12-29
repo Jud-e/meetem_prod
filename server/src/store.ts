@@ -4,7 +4,7 @@
 export type GroupRecord = { id: string; memberIds: string[]; excludedUserIds: string[]; eventId?: string; eventName?: string; maxMembers?: number };
 export type ProfileRecord = { username?: string; verified?: boolean; strikes?: number; banned?: boolean };
 
-export type NewMessage = { senderId: string; senderName: string; text: string; sentAt: number; imageData?: string };
+export type NewMessage = { replyTo?: string; votes?: number[]; reactions?: number[]; senderId: string; senderName: string; text: string; sentAt: number; imageData?: string };
 
 export type ClaimResult =
   | { status: 'ok'; name: string }
@@ -31,6 +31,8 @@ export type NewEvent = {
   time: string;
   lat: number;
   lng: number;
+  priceCents?: number;
+  setting?: 'Indoor' | 'Outdoor' | 'Both';
   venue: string;
   publicPlace: true;
   schedule?: { weekday: number; hour: number; minute: number };
@@ -42,6 +44,8 @@ export type NewEvent = {
 export type HostStats = { eventsCreated: number; pastEvents: number };
 export type PushTarget = { uid: string; token: string };
 export type EventInfo = {
+  category?: string;
+  schedule?: NewEvent['schedule'];
   id: string;
   name: string;
   isUgc: boolean;
@@ -56,6 +60,9 @@ export type EventInfo = {
 };
 /** Fields a host may change. `null` removes the optional field (weekly repeat, cover photo). */
 export type EventPatch = {
+  priceCents?: number | null;
+  setting?: 'Indoor' | 'Outdoor' | 'Both' | null;
+
   name?: string;
   category?: string;
   time?: string;
@@ -91,7 +98,21 @@ export type UserSummary = {
 };
 export type NewGroup = { eventId: string; eventName: string; creatorId: string; maxMembers: number; now: number };
 
+export type Arrival = {
+  status: 'way' | 'late' | 'arrived' | 'out';
+  groupId: string; eventId: string; start: number; category: string; updatedAt: number;
+};
+
 export interface Store {
+  choose(group:string, message:string, uid:string, kind:'votes'|'reactions', index:number):Promise<{selected:number|null}|null>;
+  setMuted(uid:string, group:string, muted:boolean):Promise<void>;
+  mutedUsers(uids:string[],group:string):Promise<string[]>;
+  setRecognition(uid: string, enabled: boolean): Promise<void>;
+  optedIn(uids: string[]): Promise<string[]>;
+  arrivalHistory(uid: string): Promise<Arrival[]>;
+  putArrival(uid: string, row: Arrival): Promise<void>;
+  arrivals(uids: string[], groupId: string, start: number): Promise<Map<string, Arrival>>;
+  blockedBy(uid: string): Promise<string[]>;
   getProfile(uid: string): Promise<ProfileRecord | null>;
   getGroup(groupId: string): Promise<GroupRecord | null>;
   addMessage(groupId: string, message: NewMessage): Promise<string>;

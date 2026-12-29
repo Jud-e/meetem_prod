@@ -1,3 +1,6 @@
+import { useReadMarkers } from '@/hooks/useReadMarkers';
+import { useEventAccount } from '@/hooks/useEvents';
+import { Skeleton } from '@/components/Motion';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useEffect, useMemo, useState, type ComponentProps } from 'react';
@@ -97,7 +100,7 @@ function GroupRow({
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${group.eventName}, ${preview}, ${memberLabel}${hasUnread ? `, ${unreadCount} unread messages` : ''}`}
+      accessibilityLabel={`${group.eventName}, ${preview}, ${memberLabel}${hasUnread ? ' · unread' : ''}`}
       onPress={onOpen}
       style={({ pressed }) => [
         styles.row,
@@ -134,7 +137,7 @@ function GroupRow({
           </Text>
           {hasUnread && (
             <View style={[styles.unreadBadge, { backgroundColor: colors.primary }]}>
-              <Text style={[styles.unreadBadgeText, { color: colors.onPrimary }]}>{unreadCount > 99 ? '99+' : unreadCount}</Text>
+              <Text style={[styles.unreadBadgeText, { color: colors.onPrimary }]}>•</Text>
             </View>
           )}
         </View>
@@ -154,6 +157,7 @@ export default function MessagesScreen() {
   const colors = useTheme();
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { waitingGroups } = useEventAccount();
   const groups: readonly InboxGroup[] = useMyGroups();
   const blocks = useBlocks();
   const uid = currentUserId();
@@ -188,13 +192,16 @@ export default function MessagesScreen() {
     };
   }, [groupIdsKey]);
 
-  const unreadTrackingAvailable = groups.some(
-    (group) => typeof group.unreadCount === 'number',
-  );
+  const markers = useReadMarkers(uid, groupIdsKey);
+  const unreadTrackingAvailable = Object.keys(markers).length > 0;
 
   const visibleGroups = useMemo(() => {
     const term = query.trim().toLowerCase();
-    return groups
+    return groups.map(group => {
+      const last = lastMessages[group.id];
+      const unread = last && last.senderId !== uid && !blocks.ids.has(last.senderId) && last.sentAt > (markers[group.id] ?? 0);
+      return { ...group, unreadCount: unread ? 1 : 0 };
+    })
       .filter((group) => filter === 'all' || (group.unreadCount ?? 0) > 0)
       .filter((group) => {
         if (!term) return true;
@@ -207,7 +214,7 @@ export default function MessagesScreen() {
       .sort((a, b) =>
         (lastMessages[b.id]?.sentAt ?? 0) - (lastMessages[a.id]?.sentAt ?? 0),
       );
-  }, [groups, filter, query, lastMessages, blocks.ids, uid]);
+  }, [groups, filter, query, lastMessages, blocks.ids, uid, markers]);
 
   function toggleSearch() {
     if (searchOpen) setQuery('');
@@ -337,7 +344,7 @@ export default function MessagesScreen() {
         ItemSeparatorComponent={() => (
           <View style={[styles.separator, { backgroundColor: colors.border }]} />
         )}
-        ListEmptyComponent={
+        ListEmptyComponent={waitingGroups ? <Skeleton/> :
           <View style={styles.empty}>
             <View style={[styles.emptyIcon, { backgroundColor: colors.soft }]}>
               <Ionicons name={emptyIcon} size={32} color={colors.text} />

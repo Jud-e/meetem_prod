@@ -1,3 +1,5 @@
+import { updateCounts, Kind } from './chatActions.js';
+import type { Arrival } from './store.js';
 import { FieldValue, Firestore } from 'firebase-admin/firestore';
 import { EventPatch, ReportRow, UserSummary, EventInfo, HostStats, NewEvent, NewGroup, PushTarget, ClaimResult, FileReportInput, FileReportResult, GroupRecord, NewMessage, ProfileRecord, Store } from './store.js';
 
@@ -8,6 +10,36 @@ import { EventPatch, ReportRow, UserSummary, EventInfo, HostStats, NewEvent, New
  */
 export class FirestoreStore implements Store {
   constructor(private db: Firestore) {}
+
+  async blockedBy(uid: string) {
+    return (await this.db.collection('users/' + uid + '/blocks').select().get()).docs.map(d => d.id);
+  }
+  private arrivalRef(uid: string, groupId: string, start: number) {
+    return this.db.collection('users/' + uid + '/arrivals').doc(groupId + '_' + start);
+  }
+  async setRecognition(uid: string, enabled: boolean) {
+    await this.db.doc('users/' + uid).set({ familiarFaces: enabled }, { merge: true });
+  }
+  async optedIn(uids: string[]) {
+    if (!uids.length) return [];
+    const docs = await this.db.getAll(...uids.map(uid => this.db.doc('users/' + uid)),
+      { fieldMask: ['familiarFaces', 'banned'] });
+    return docs.filter(d => d.get('familiarFaces') === true && !d.get('banned')).map(d => d.id);
+  }
+  async arrivalHistory(uid: string) {
+    const rows = await this.db.collection('users/' + uid + '/arrivals').where('status', '==', 'arrived').get();
+    return rows.docs.map(d => d.data() as Arrival);
+  }
+  async putArrival(uid: string, row: Arrival) {
+    await this.arrivalRef(uid, row.groupId, row.start).set(row);
+  }
+  async arrivals(uids: string[], groupId: string, start: number) {
+    const result = new Map<string, Arrival>();
+    if (!uids.length) return result;
+    const docs = await this.db.getAll(...uids.map(uid => this.arrivalRef(uid, groupId, start)));
+    docs.forEach((d, i) => { if (d.exists) result.set(uids[i]!, d.data() as Arrival); });
+    return result;
+  }
 
   async getProfile(uid: string): Promise<ProfileRecord | null> {
     const snap = await this.db.doc(`users/${uid}`).get();
@@ -34,12 +66,41 @@ export class FirestoreStore implements Store {
     };
   }
 
+  async choose(group: string, message: string, uid: string, kind: Kind, index: number) {
+    const doc = this.db.doc('groups/' + group + '/messages/' + message);
+    const choice = this.db.doc('users/' + uid + '/chatChoices/' + group + '/' + kind + '/' + message);
+    return this.db.runTransaction(async tx => {
+      const [m, current, membership] = await tx.getAll(doc, choice, this.db.doc('groups/' + group));
+      if (!m?.exists || !membership?.get('memberIds')?.includes(uid)) return null;
+      const next = updateCounts(m.data() as NewMessage, kind, index, current?.get('index'));
+      if (!next) return null;
+      tx.update(doc, { [kind]: next.counts });
+      if (next.selected === null) tx.delete(choice);
+      else tx.set(choice, { index });
+      return { selected: next.selected };
+    });
+  }
+
+  async setMuted(uid: string, group: string, muted: boolean) {
+    const doc = this.db.doc('users/' + uid + '/mutedGroups/' + group);
+    if (muted) await doc.set({ muted });
+    else await doc.delete();
+  }
+
+  async mutedUsers(uids: string[], group: string) {
+    if (!uids.length) return [];
+    const docs = await this.db.getAll(...uids.map(uid => this.db.doc('users/' + uid + '/mutedGroups/' + group)));
+    return docs.filter(d => d.exists).map(d => d.ref.parent.parent!.id);
+  }
+
   async addMessage(groupId: string, m: NewMessage): Promise<string> {
     const ref = await this.db.collection(`groups/${groupId}/messages`).add({
       senderId: m.senderId,
       senderName: m.senderName,
       text: m.text,
       sentAt: m.sentAt,
+      ...(m.replyTo ? { replyTo: m.replyTo } : {}),
+      ...(m.votes ? { votes: m.votes } : {}),
       ...(m.imageData ? { imageData: m.imageData } : {}),
     });
     return ref.id;
@@ -160,7 +221,7 @@ export class FirestoreStore implements Store {
             senderId: 'deleted',
             senderName: 'Deleted user',
             text: '[deleted]',
-            imageData: FieldValue.delete(),
+            imageData: FieldValue.delete(), votes: FieldValue.delete(), reactions: FieldValue.delete(), replyTo: FieldValue.delete(),
           });
         }
         await batch.commit();
@@ -208,6 +269,8 @@ export class FirestoreStore implements Store {
       isUgc: ev.get('isUgc') === true,
       interestCount: (stats.get('interestCount') as number | undefined) ?? 0,
       createdBy: ev.get('createdBy') as string | undefined,
+      category: ev.get('category'),
+      schedule: ev.get('schedule'),
       time: ev.get('time') as string | undefined,
       venue: ev.get('venue') as string | undefined,
       lat: ev.get('lat') as number | undefined,
@@ -384,7 +447,7 @@ export class FirestoreStore implements Store {
   async removeMessage(groupId: string, messageId: string): Promise<boolean> {
     const ref = this.db.doc(`groups/${groupId}/messages/${messageId}`);
     if (!(await ref.get()).exists) return false;
-    await ref.update({ text: '[removed by a moderator]', imageData: FieldValue.delete(), removedByModerator: true });
+    await ref.update({ text: '[removed by a moderator]', imageData: FieldValue.delete(), votes: FieldValue.delete(), reactions: FieldValue.delete(), replyTo: FieldValue.delete(), removedByModerator: true });
     return true;
   }
 }

@@ -1,3 +1,8 @@
+import { MeetIcon } from '@/components/MeetIcon';
+import { MeetingPin, Tools, Totals } from '@/components/ChatTools';
+import { useReadBoundary } from '@/hooks/useReadMarkers';
+import { Skeleton } from '@/components/Motion';
+import { ArrivalCard } from '@/components/ArrivalCard';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -152,7 +157,7 @@ function MessageBubble({
         accessibilityLabel={`${isMe ? 'You' : message.senderName}, ${message.imageData ? 'Photo. ' : ''}${message.text || ''}, ${messageTime(message.sentAt)}`}
         accessibilityHint={message.imageData ? (isMe ? 'Tap to view photo' : 'Tap to view photo, press and hold to report or block') : isMe ? undefined : 'Press and hold for report or block options'}
         onPress={message.imageData ? () => { if (message.imageData) onOpenPhoto(message.imageData); } : undefined}
-        onLongPress={isMe ? undefined : onLongPress}
+        onLongPress={message.removedByModerator || message.senderId === 'deleted' ? undefined : onLongPress}
         delayLongPress={350}
         style={({ pressed }) => [
           styles.bubble,
@@ -204,7 +209,7 @@ function EmptyConversation({ colors, hiddenMessages }: { colors: Theme; hiddenMe
           : 'Say hello to the group and get the conversation going.'}
       </Text>
       <Text style={[styles.safetyHint, { color: colors.textMuted }]}>
-        Press and hold a message to report or block.
+        Hold a message to reply, react, report or block.
       </Text>
     </View>
   );
@@ -221,6 +226,9 @@ export default function GroupChatScreen() {
   const [group, setGroup] = useState<ChatGroup | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [messagesLoading, setMessagesLoading] = useState(true);
+  const [action, setAction] = useState<ChatMessage>();
+  const [reply, setReply] = useState<string>();
+  const [poll, setPoll] = useState(false);
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const [photo, setPhoto] = useState<string | null>(null);
@@ -295,6 +303,11 @@ export default function GroupChatScreen() {
     [messages, blocks.ids],
   );
 
+  const byId = useMemo(() => new Map(visibleMessages.map(m => [m.id,m])), [visibleMessages]);
+  const boundary = useReadBoundary(uid, id, visibleMessages.at(-1)?.sentAt);
+  const unread = boundary ? visibleMessages.find(m => m.sentAt > boundary && m.senderId !== uid)?.id : undefined;
+  const target = reply && byId.get(reply);
+
   function scrollToLatest(animated = false) {
     if (stickToBottom.current) {
       listRef.current?.scrollToEnd({ animated });
@@ -332,7 +345,9 @@ export default function GroupChatScreen() {
     stickToBottom.current = true;
 
     try {
-      await sendMessage(id, toSend, photoToSend ?? undefined);
+      await sendMessage(id, toSend, photoToSend ?? undefined, target ? target.id : undefined, poll);
+      setReply(undefined);
+      setPoll(false);
       scrollToLatest(true);
     } catch (e) {
       // Restore the unsent message without overwriting a new draft.
@@ -496,6 +511,10 @@ export default function GroupChatScreen() {
         </Pressable>
       </View>
 
+      {group?.memberIds.includes(uid) && <MeetingPin key={id} group={id} eventId={group.eventId} />}
+      {action && <Tools group={id} message={action} mine={action.senderId === uid}
+        close={() => setAction(undefined)} reply={() => setReply(action.id)} safety={() => openMessageActions(action)} />}
+      {group?.memberIds.includes(uid) && <ArrivalCard groupId={id} eventId={group.eventId} />}
       <KeyboardAvoidingView
         style={styles.chatArea}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -523,6 +542,7 @@ export default function GroupChatScreen() {
           }}
           renderItem={({ item, index }) => {
             const previous = visibleMessages[index - 1];
+            const parent = item.replyTo && byId.get(item.replyTo);
             const next = visibleMessages[index + 1];
             const newDay = !previous || !sameDay(previous.sentAt, item.sentAt);
             const firstInRun = !previous || newDay || previous.senderId !== item.senderId;
@@ -533,27 +553,37 @@ export default function GroupChatScreen() {
             return (
               <View>
                 {newDay && <DateDivider date={item.sentAt} colors={colors} />}
+                {item.id === unread && <Text style={{ textAlign:'center',color:colors.accent,marginVertical:8 }}>New messages</Text>}
+                {item.replyTo && <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginHorizontal: 36, marginBottom: 4 }}>
+                  <MeetIcon name="reply" size={16} color={colors.textMuted} />
+                  <Text numberOfLines={1} style={{ flex: 1, color: colors.textMuted }}>{parent ? parent.senderName + ' · ' + (parent.text || 'Photo') : 'Original message unavailable'}</Text>
+                </View>}
                 <MessageBubble
                   message={item}
                   isMe={item.senderId === uid}
                   firstInRun={firstInRun}
                   lastInRun={lastInRun}
                   colors={colors}
-                  onLongPress={() => openMessageActions(item)}
+                  onLongPress={() => setAction(item)}
                   onOpenPhoto={setViewingPhoto}
                 />
+                <Totals group={id} message={item} />
               </View>
             );
           }}
           ListEmptyComponent={messagesLoading ? (
-            <View style={styles.loading}>
-              <ActivityIndicator size="small" color={colors.accent} />
-            </View>
+            <Skeleton kind="chat" rows={4}/>
           ) : (
             <EmptyConversation colors={colors} hiddenMessages={messages.length > 0} />
           )}
         />
 
+        {!!target && <Pressable accessibilityRole="button" accessibilityLabel="Cancel reply" onPress={() => setReply(undefined)}
+          style={{ flexDirection: 'row', alignItems: 'center', gap: 8, padding: 12, backgroundColor: colors.soft }}>
+          <MeetIcon name="dismiss" color={colors.accent} size={20} />
+          <Text numberOfLines={1} style={{ flex: 1, color: colors.accent }}>Replying to {target.senderName} · {target.text || 'Photo'}</Text>
+        </Pressable>}
+        {poll && <Text style={{color:colors.accent,padding:10}}>Poll · Yes / Maybe / No · 240 characters max</Text>}
         {/* Attached photo stays visible until sent or removed. */}
         {!!photo && (
           <View style={[styles.attachment, { backgroundColor: colors.surface, borderTopColor: colors.border }]}>
@@ -574,6 +604,11 @@ export default function GroupChatScreen() {
         )}
 
         <View style={[styles.composer, { borderTopColor: photo ? 'transparent' : colors.border, backgroundColor: colors.background }]}>
+          {!photo && <Pressable accessibilityRole="button" accessibilityLabel={poll ? 'Cancel poll' : 'Create poll'}
+            disabled={sending || photoBusy} style={{padding:8}} onPress={()=>setPoll(!poll)}>
+            <Ionicons name={poll ? 'close-circle' : 'stats-chart-outline'} size={23} color={colors.accent}/>
+          </Pressable>}
+          {!poll &&
           <Pressable accessibilityRole="button" accessibilityLabel="Add photo"
             accessibilityState={{ disabled: photoBusy || sending, busy: photoBusy }}
             onPress={pickPhoto} disabled={photoBusy || sending}
@@ -581,12 +616,12 @@ export default function GroupChatScreen() {
               sending && { opacity: 0.6 }]}>
             {photoBusy ? <ActivityIndicator size="small" color={colors.accent} /> :
               <Ionicons name="image-outline" size={23} color={colors.accent} />}
-          </Pressable>
+          </Pressable>}
           <TextInput
             accessibilityLabel="Message the group"
             value={text}
             onChangeText={setText}
-            placeholder="Message the group…"
+            placeholder={poll ? 'Ask a yes/no question…' : 'Message the group…'}
             placeholderTextColor={colors.textMuted}
             multiline
             style={[
