@@ -998,3 +998,21 @@ describe('group chat tools', () => {
     await request(s.app).get('/v1/groups/g1/mute').set(s.as('bob')).expect({ muted: true });
   });
 });
+
+describe('private passport', () => {
+  it('credits one check-in per session and never shares another account’s progress', async () => {
+    const s = setup();
+    const row = { groupId: 'g1', eventId: 'e1', status: 'arrived' as const, start: clock, updatedAt: clock, category: 'music' };
+    await s.store.putArrival('alice', row);
+    await s.store.putArrival('alice', { ...row, groupId: 'g2' });
+    await s.store.putArrival('alice', { ...row, start: clock + DAY });
+    await s.store.putArrival('alice', { ...row, eventId: 'e2', start: clock - DAY, status: 'way' });
+    const passport = (uid: string) => request(s.app).get('/v1/me/passport').set(s.as(uid));
+    expect((await passport('alice')).body).toMatchObject({ visits: 1, xp: 35, month: 1, topics: 1 });
+    expect((await passport('bob')).body).toMatchObject({ visits: 0, xp: 0 });
+    clock += DAY;
+    expect((await passport('alice')).body).toMatchObject({ visits: 2, xp: 60 });
+    await s.store.deleteUserData('alice', clock, DAY);
+    expect(await s.store.arrivalHistory('alice')).toEqual([]);
+  });
+});

@@ -291,6 +291,14 @@ export default function ProfileScreen() {
             </Text>
             <View style={[styles.settingsGroup, { backgroundColor: colors.surface, borderColor: colors.border }]}>
               <SettingsRow
+                icon="ribbon-outline"
+                label="Adventure Passport"
+                colors={colors}
+                disabled={disabled}
+                onPress={() => router.push('/passport')}
+              />
+              <Separator colors={colors} />
+              <SettingsRow
                 icon="options-outline"
                 label="Event preferences"
                 colors={colors}

@@ -17,6 +17,10 @@ export class FirestoreStore implements Store {
   private arrivalRef(uid: string, groupId: string, start: number) {
     return this.db.collection('users/' + uid + '/arrivals').doc(groupId + '_' + start);
   }
+  async arrivalHistory(uid: string) {
+    const rows = await this.db.collection('users/' + uid + '/arrivals').where('status', '==', 'arrived').get();
+    return rows.docs.map(d => d.data() as Arrival);
+  }
   async putArrival(uid: string, row: Arrival) {
     await this.arrivalRef(uid, row.groupId, row.start).set(row);
   }

@@ -22,6 +22,9 @@ export class MemoryStore implements Store {
 
   checkins = new Map<string, Map<string, Arrival>>();
   async blockedBy(uid: string) { return this.blocks.get(uid) ?? []; }
+  async arrivalHistory(uid: string) {
+    return [...(this.checkins.get(uid)?.values() ?? [])].filter(row => row.status === 'arrived');
+  }
   async putArrival(uid: string, row: Arrival) {
     const rows = this.checkins.get(uid) ?? new Map<string, Arrival>();
     rows.set(row.groupId + '_' + row.start, row);

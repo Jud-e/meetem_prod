@@ -6,6 +6,7 @@ import { authenticate } from './middleware/authenticate.js';
 import { perIp } from './middleware/limits.js';
 import { arrivalRouter } from './routes/arrival.js';
 import { chatActionsRouter } from './routes/chatActions.js';
+import { passportRouter } from './routes/passport.js';
 import { accountRouter } from './routes/account.js';
 import { eventsRouter } from './routes/events.js';
 import { messagesRouter } from './routes/messages.js';
@@ -59,6 +60,7 @@ export function createApp({ store, auth, config, push = noopPushSender, trustPro
   api.use(reportsRouter(store, auth, config));
   api.use(arrivalRouter(store, config));
   api.use(chatActionsRouter(store, config));
+  api.use(passportRouter(store, config));
   api.use(accountRouter(store, auth, config));
   app.use('/v1', api);
 
