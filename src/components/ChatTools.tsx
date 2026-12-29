@@ -1,3 +1,4 @@
+import { MeetIcon } from '@/components/MeetIcon';
 import { useEffect, useState } from 'react';
 import { Alert, Modal, Pressable, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
@@ -160,9 +161,12 @@ export function MeetingPin({ group, eventId }: { group: string; eventId: string 
           onPress={() => router.push({ pathname: '/event/[id]', params: { id: eventId } })}
           style={{ flex: 1, paddingVertical: 9 }}
         >
-          <Text numberOfLines={1} style={{ color: c.accent, fontWeight: '700' }}>
-            📌 {event.venue || event.name}
-          </Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+            <MeetIcon name="venue" color={c.accent} size={16} />
+            <Text numberOfLines={1} style={{ flex: 1, color: c.accent, fontWeight: '700' }}>
+              {event.venue || event.name}
+            </Text>
+          </View>
           <Text numberOfLines={1} style={{ color: c.muted, fontSize: 12 }}>
             {formatEventTime(event)}
           </Text>

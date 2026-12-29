@@ -1,3 +1,4 @@
+import { MeetIcon } from '@/components/MeetIcon';
 import { MeetingPin, Tools, Totals } from '@/components/ChatTools';
 import { useReadBoundary } from '@/hooks/useReadMarkers';
 import { Skeleton } from '@/components/Motion';
@@ -553,9 +554,10 @@ export default function GroupChatScreen() {
               <View>
                 {newDay && <DateDivider date={item.sentAt} colors={colors} />}
                 {item.id === unread && <Text style={{ textAlign:'center',color:colors.accent,marginVertical:8 }}>New messages</Text>}
-                {item.replyTo && <Text numberOfLines={1} style={{color:colors.textMuted,marginHorizontal:36,marginBottom:4}}>
-                  ↳ {parent ? parent.senderName + ' · ' + (parent.text || 'Photo') : 'Original message unavailable'}
-                </Text>}
+                {item.replyTo && <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginHorizontal: 36, marginBottom: 4 }}>
+                  <MeetIcon name="reply" size={16} color={colors.textMuted} />
+                  <Text numberOfLines={1} style={{ flex: 1, color: colors.textMuted }}>{parent ? parent.senderName + ' · ' + (parent.text || 'Photo') : 'Original message unavailable'}</Text>
+                </View>}
                 <MessageBubble
                   message={item}
                   isMe={item.senderId === uid}
@@ -576,8 +578,10 @@ export default function GroupChatScreen() {
           )}
         />
 
-        {!!target && <Pressable accessibilityRole="button" onPress={() => setReply(undefined)} style={{padding:12,backgroundColor:colors.soft}}>
-          <Text numberOfLines={1} style={{color:colors.accent}}>✕  Replying to {target.senderName} · {target.text || 'Photo'}</Text>
+        {!!target && <Pressable accessibilityRole="button" accessibilityLabel="Cancel reply" onPress={() => setReply(undefined)}
+          style={{ flexDirection: 'row', alignItems: 'center', gap: 8, padding: 12, backgroundColor: colors.soft }}>
+          <MeetIcon name="dismiss" color={colors.accent} size={20} />
+          <Text numberOfLines={1} style={{ flex: 1, color: colors.accent }}>Replying to {target.senderName} · {target.text || 'Photo'}</Text>
         </Pressable>}
         {poll && <Text style={{color:colors.accent,padding:10}}>Poll · Yes / Maybe / No · 240 characters max</Text>}
         {/* Attached photo stays visible until sent or removed. */}

@@ -1,3 +1,4 @@
+import { MeetIcon } from '@/components/MeetIcon';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
 import { AppState, Pressable, ScrollView, Text, View } from 'react-native';
@@ -84,9 +85,10 @@ function CheckIn({ groupId, start, heading }: { groupId: string; start: number; 
         accessibilityState={{ expanded }}
         onPress={() => toggle(!expanded)}
       >
-        <Text style={{ fontWeight: '700', color: c.accent }}>
-          Check in · {heading} {expanded ? '⌃' : '⌄'}
-        </Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <Text style={{ flex: 1, fontWeight: '700', color: c.accent }}>Check in · {heading}</Text>
+          <MeetIcon name={expanded ? 'collapse' : 'expand'} color={c.accent} />
+        </View>
         {count && (
           <Text style={{ color: c.text, fontSize: 13, marginTop: 4 }}>
             {count.arrived} arrived · {count.way} on the way · {count.late} late · {count.out} out

@@ -1,3 +1,4 @@
+import { PassportMedal, type MedalName } from '@/components/PassportMedal';
 import { useCallback, useState } from 'react';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { Text, View, StyleSheet } from 'react-native';
@@ -6,14 +7,14 @@ import { ActionButton, FormPage, Notice, Section, useMeetEmColors } from '@/comp
 import { Pop, Reveal, Skeleton } from '@/components/Motion';
 
 type Stats = Record<'visits' | 'topics' | 'month' | 'mornings' | 'nights' | 'weekends' | 'xp', number>;
-const badges: [string, string, keyof Stats, number, string][] = [
-  ['🌱', 'First steps', 'visits', 1, 'check-in'],
-  ['🎨', 'Something new', 'topics', 3, 'different topics'],
-  ['☀️', 'Early bird', 'mornings', 3, 'morning events'],
-  ['🌙', 'Night owl', 'nights', 3, 'late events'],
-  ['🧭', 'Weekend explorer', 'weekends', 5, 'weekend events'],
-  ['🦋', 'Social butterfly', 'visits', 10, 'check-ins'],
-  ['🏅', 'Local legend', 'visits', 50, 'check-ins'],
+const badges: [MedalName, string, keyof Stats, number, string][] = [
+  ['first', 'First steps', 'visits', 1, 'check-in'],
+  ['topics', 'Something new', 'topics', 3, 'different topics'],
+  ['morning', 'Early bird', 'mornings', 3, 'morning events'],
+  ['night', 'Night owl', 'nights', 3, 'late events'],
+  ['weekend', 'Weekend explorer', 'weekends', 5, 'weekend events'],
+  ['social', 'Social butterfly', 'visits', 10, 'check-ins'],
+  ['legend', 'Local legend', 'visits', 50, 'check-ins'],
 ];
 
 export default function Passport() {
@@ -80,10 +81,10 @@ export default function Passport() {
               return (
                 <View
                   key={name}
-                  style={[s.badge, { backgroundColor: earned ? c.soft : c.surface, borderColor: c.border }]}
+                  style={[s.badge, { backgroundColor: c.surface, borderColor: c.border }]}
                 >
                   <Pop active={earned}>
-                    <Text style={{ fontSize: 27 }}>{earned ? icon : '🔒'}</Text>
+                    <PassportMedal name={icon} earned={earned} />
                   </Pop>
                   <View style={{ flex: 1, gap: 4 }}>
                     <Text style={{ color: c.text, fontWeight: '700', fontSize: 16 }}>{name}</Text>
@@ -118,7 +119,7 @@ const s = StyleSheet.create({
     flexDirection: 'row',
     gap: 16,
     alignItems: 'center',
-    padding: 16,
+    padding: 12,
     borderRadius: 18,
     borderWidth: 1,
     marginBottom: 8,
