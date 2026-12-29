@@ -107,6 +107,8 @@ export interface Store {
   choose(group:string, message:string, uid:string, kind:'votes'|'reactions', index:number):Promise<{selected:number|null}|null>;
   setMuted(uid:string, group:string, muted:boolean):Promise<void>;
   mutedUsers(uids:string[],group:string):Promise<string[]>;
+  setRecognition(uid: string, enabled: boolean): Promise<void>;
+  optedIn(uids: string[]): Promise<string[]>;
   arrivalHistory(uid: string): Promise<Arrival[]>;
   putArrival(uid: string, row: Arrival): Promise<void>;
   arrivals(uids: string[], groupId: string, start: number): Promise<Map<string, Arrival>>;

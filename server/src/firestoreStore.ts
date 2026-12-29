@@ -17,6 +17,15 @@ export class FirestoreStore implements Store {
   private arrivalRef(uid: string, groupId: string, start: number) {
     return this.db.collection('users/' + uid + '/arrivals').doc(groupId + '_' + start);
   }
+  async setRecognition(uid: string, enabled: boolean) {
+    await this.db.doc('users/' + uid).set({ familiarFaces: enabled }, { merge: true });
+  }
+  async optedIn(uids: string[]) {
+    if (!uids.length) return [];
+    const docs = await this.db.getAll(...uids.map(uid => this.db.doc('users/' + uid)),
+      { fieldMask: ['familiarFaces', 'banned'] });
+    return docs.filter(d => d.get('familiarFaces') === true && !d.get('banned')).map(d => d.id);
+  }
   async arrivalHistory(uid: string) {
     const rows = await this.db.collection('users/' + uid + '/arrivals').where('status', '==', 'arrived').get();
     return rows.docs.map(d => d.data() as Arrival);

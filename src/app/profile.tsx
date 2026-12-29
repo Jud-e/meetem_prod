@@ -1,3 +1,4 @@
+import { RecognitionSetting } from '@/components/FamiliarFaces';
 import { BottomNav } from '@/components/map/BottomNav';
 import { clearPreferences } from '@/services/preferences';
 import { Ionicons } from '@expo/vector-icons';
@@ -267,6 +268,8 @@ export default function ProfileScreen() {
               Privacy &amp; safety
             </Text>
             <View style={[styles.settingsGroup, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+              <RecognitionSetting key={user?.uid} />
+              <Separator colors={colors} />
               <SettingsRow
                 icon="ban-outline"
                 label="Blocked users"

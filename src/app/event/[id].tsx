@@ -1,3 +1,4 @@
+import { FamiliarFaces } from '@/components/FamiliarFaces';
 import { Skeleton } from '@/components/Motion';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -294,6 +295,8 @@ export default function EventDetailScreen() {
 
           <View style={[s.divider, { backgroundColor: c.border }]} />
           <Text accessibilityRole="header" style={[s.sectionTitle, { color: c.text }]}>Groups</Text>
+
+          {!!groups.length && <FamiliarFaces key={uid + ':' + ev.id} eventId={ev.id} />}
 
           {loadingGroups ? (
             <Skeleton rows={1}/>

@@ -1016,3 +1016,41 @@ describe('private passport', () => {
     expect(await s.store.arrivalHistory('alice')).toEqual([]);
   });
 });
+
+describe('opt-in familiar faces', () => {
+  it('counts only shared check-ins, honours both blocks and never returns identities', async () => {
+    const s = setup();
+    s.store.events.push({ id: 'future', time: new Date(clock + DAY).toISOString() });
+    for (const id of ['one','two']) s.store.groups.set(id, {
+      id, eventId: 'future', memberIds: ['alice','bob','carol','dave'], excludedUserIds: [],
+    });
+    const opt = (uid: string, enabled: boolean) => request(s.app).post('/v1/me/familiar').set(s.as(uid)).send({ enabled }).expect(200);
+    const read = async (count: number) => {
+      await request(s.app).get('/v1/events/future/familiar').set(s.as('alice')).expect(200, { count });
+    };
+    for (const uid of ['alice','bob','carol','dave']) {
+      await s.store.putArrival(uid, { groupId: 'g1', eventId: 'old', start: clock - (uid === 'dave' ? 2 : 1) * DAY,
+        updatedAt: clock - DAY, category: 'arts', status: uid === 'carol' ? 'way' : 'arrived' });
+    }
+    await read(0);
+    await opt('bob', true);
+    await read(0);
+    await opt('alice', true);
+    await opt('carol', true);
+    await opt('dave', true);
+    await read(1);
+    s.store.blocks.set('bob', ['alice']);
+    await read(0);
+    s.store.blocks.clear();
+    s.store.blocks.set('alice', ['bob']);
+    await read(0);
+    s.store.blocks.clear();
+    await opt('bob', false);
+    await read(0);
+    await opt('bob', true);
+    s.store.groups.get('g1')!.memberIds = ['alice'];
+    await read(0);
+    await request(s.app).post('/v1/me/familiar').set(s.as('alice')).send({ enabled: true, uid: 'bob' }).expect(400);
+    await request(s.app).get('/v1/events/future/familiar').expect(401);
+  });
+});

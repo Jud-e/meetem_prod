@@ -22,6 +22,14 @@ export class MemoryStore implements Store {
 
   checkins = new Map<string, Map<string, Arrival>>();
   async blockedBy(uid: string) { return this.blocks.get(uid) ?? []; }
+  recognition = new Set<string>();
+  async setRecognition(uid: string, enabled: boolean) {
+    if (enabled) this.recognition.add(uid);
+    else this.recognition.delete(uid);
+  }
+  async optedIn(uids: string[]) {
+    return uids.filter(uid => this.recognition.has(uid) && !this.profiles.get(uid)?.banned);
+  }
   async arrivalHistory(uid: string) {
     return [...(this.checkins.get(uid)?.values() ?? [])].filter(row => row.status === 'arrived');
   }
@@ -124,6 +132,7 @@ export class MemoryStore implements Store {
     if (name) this.usernames.set(name, { ownerId: uid, heldUntil: now + holdMs, previousOwnerId: uid });
     this.profiles.delete(uid);
     this.checkins.delete(uid);
+    this.recognition.delete(uid);
     this.blocks.delete(uid);
     this.pushTokens.delete(uid);
     for (const g of this.groups.values()) g.memberIds = g.memberIds.filter((m) => m !== uid);
