@@ -1,3 +1,5 @@
+import { useEventAccount } from '@/hooks/useEvents';
+import { Skeleton } from '@/components/Motion';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useEffect, useMemo, useState, type ComponentProps } from 'react';
@@ -154,6 +156,7 @@ export default function MessagesScreen() {
   const colors = useTheme();
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { waitingGroups } = useEventAccount();
   const groups: readonly InboxGroup[] = useMyGroups();
   const blocks = useBlocks();
   const uid = currentUserId();
@@ -337,7 +340,7 @@ export default function MessagesScreen() {
         ItemSeparatorComponent={() => (
           <View style={[styles.separator, { backgroundColor: colors.border }]} />
         )}
-        ListEmptyComponent={
+        ListEmptyComponent={waitingGroups ? <Skeleton/> :
           <View style={styles.empty}>
             <View style={[styles.emptyIcon, { backgroundColor: colors.soft }]}>
               <Ionicons name={emptyIcon} size={32} color={colors.text} />

@@ -1,3 +1,4 @@
+import { Skeleton } from '@/components/Motion';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useMemo, useRef, useState } from 'react';
@@ -20,7 +21,7 @@ export default function Discover() {
   const router = useRouter();
   const { width } = useWindowDimensions();
   const now = useEventClock();
-  const { events, interests, uid } = useEventAccount();
+  const { events, interests, uid, pending } = useEventAccount();
   const [prefs, setPrefs] = useState(defaults);
   const [focused, setFocused] = useState(false);
   const [query, setQuery] = useState('');
@@ -96,7 +97,7 @@ export default function Discover() {
           onPress={() => setSection(title)} />)}
     </ScrollView></View>}
     {!!error && <Notice danger>{error}</Notice>}
-    {highlights ? <FlatList data={sections} keyExtractor={item => item.title} ListEmptyComponent={empty}
+    {pending ? <View style={{flex:1,overflow:"hidden"}}><Skeleton kind="feed" rows={2}/></View> : highlights ? <FlatList data={sections} keyExtractor={item => item.title} ListEmptyComponent={empty}
       contentContainerStyle={s.rails} renderItem={({ item }) => <View>
         <View style={s.sectionHeader}>
           <Text accessibilityRole="header" style={[s.heading, { color: c.text }]}>{item.title}</Text>

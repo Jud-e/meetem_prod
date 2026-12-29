@@ -1,7 +1,8 @@
+import { Skeleton } from '@/components/Motion';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
-import { ActivityIndicator, FlatList, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { FlatList, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ActionButton, Chip, useMeetEmColors } from '@/components/MeetEmUI';
 import { BottomNav } from '@/components/map/BottomNav';
@@ -35,7 +36,7 @@ export default function Plans() {
     <FlatList key={tab} data={plans[tab]} keyExtractor={e => e.id} contentContainerStyle={s.list}
       renderItem={({ item }) => <SocialEventCard event={item} now={now} saved={interests.has(item.id)}
         chatId={chats.get(item.id)?.id} host={!!uid && item.createdBy === uid} past={tab === 'Past'} />}
-      ListEmptyComponent={loading ? <ActivityIndicator color={c.accent} /> : <View style={s.empty}>
+      ListEmptyComponent={loading ? <Skeleton /> : <View style={s.empty}>
         <View style={[s.icon, { backgroundColor: c.soft }]}>
           <Ionicons name={tab === 'Interested' ? 'heart-outline' : 'calendar-outline'} color={c.accent} size={32} />
         </View>

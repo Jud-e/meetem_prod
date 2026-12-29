@@ -1,3 +1,4 @@
+import { Pop } from '@/components/Motion';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -47,7 +48,7 @@ export function SocialEventCard({ event, now, width, saved, host, onSave, busy, 
       accessibilityLabel={(saved ? 'Remove interest in ' : 'Mark interest in ') + event.name}
       accessibilityState={{ selected: !!saved, busy }} onPress={onSave}
       style={[s.heart, { backgroundColor: c.surface, opacity: busy ? 0.5 : 1 }]}>
-      <Ionicons name={saved ? 'heart' : 'heart-outline'} size={22} color={saved ? c.error : c.accent} />
+      <Pop active={!!saved}><Ionicons name={saved ? 'heart' : 'heart-outline'} size={22} color={saved ? c.error : c.accent} /></Pop>
     </Pressable>}
     {!width && (chatId || (host && !past)) && <View style={[s.actions, { borderColor: c.border }]}>
       {chatId && <Pressable accessibilityRole="button" style={s.action} onPress={chat}>

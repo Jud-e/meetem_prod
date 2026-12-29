@@ -1,3 +1,4 @@
+import { Pop } from '@/components/Motion';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { Pressable, StyleSheet, Text } from 'react-native';
@@ -24,7 +25,7 @@ export function BottomNav({ active }: { active: typeof tabs[number]['key'] }) {
       return <Pressable key={tab.key} accessibilityRole="tab" accessibilityLabel={tab.label}
         accessibilityState={{ selected }} onPress={() => !selected && router.navigate(tab.href)}
         style={[styles.tab, selected && { backgroundColor: c.soft }]}>
-        <Ionicons name={tab.icon} size={21} color={color} />
+        <Pop active={selected}><Ionicons name={tab.icon} size={21} color={color} /></Pop>
         <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.label, { color }]}>{tab.label}</Text>
       </Pressable>;
     })}

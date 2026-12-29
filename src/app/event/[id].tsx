@@ -1,3 +1,4 @@
+import { Skeleton } from '@/components/Motion';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
@@ -295,7 +296,7 @@ export default function EventDetailScreen() {
           <Text accessibilityRole="header" style={[s.sectionTitle, { color: c.text }]}>Groups</Text>
 
           {loadingGroups ? (
-            <ActivityIndicator color={c.accent} style={{ marginVertical: 24 }} />
+            <Skeleton rows={1}/>
           ) : myGroup ? (
             <View style={[s.myGroup, { backgroundColor: c.surface, borderColor: c.border }]}>
               <View style={[s.detailIcon, { backgroundColor: c.soft }]}>

@@ -1,3 +1,4 @@
+import { Skeleton } from '@/components/Motion';
 import { ArrivalCard } from '@/components/ArrivalCard';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
@@ -548,9 +549,7 @@ export default function GroupChatScreen() {
             );
           }}
           ListEmptyComponent={messagesLoading ? (
-            <View style={styles.loading}>
-              <ActivityIndicator size="small" color={colors.accent} />
-            </View>
+            <Skeleton kind="chat" rows={4}/>
           ) : (
             <EmptyConversation colors={colors} hiddenMessages={messages.length > 0} />
           )}

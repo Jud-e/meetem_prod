@@ -1,3 +1,4 @@
+import { Skeleton, Reveal } from '@/components/Motion';
 import { Ionicons } from '@expo/vector-icons';
 import { Camera, CameraRef, GeoJSONSource, GeoJSONSourceRef, Layer, Map, MapRef } from '@maplibre/maplibre-react-native';
 import { defaults, loadPreferences, rankEvents, savePreferences } from '@/services/preferences';
@@ -12,7 +13,7 @@ import { CATEGORY_COLOR_EXPRESSION, categoryMeta, COMMUNITY_COLOR, FEATURED_COLO
 import { Centre, ExploreFilters, filterCount, filterEvents, initialFilters } from '@/data/exploreFilters';
 import { FilterPage } from '@/components/map/FilterPage';
 import { useGroupCapacity } from '@/hooks/useGroupCapacity';
-import { useEvents } from '@/hooks/useEvents';
+import { useEventAccount } from '@/hooks/useEvents';
 import { Notice, useMeetEmColors } from '@/components/MeetEmUI';
 import { EventItem } from '@/types/models';
 
@@ -31,7 +32,7 @@ export default function MapScreen() {
   const insets = useSafeAreaInsets();
   const cameraRef = useRef<CameraRef>(null);
   const sourceRef = useRef<GeoJSONSourceRef>(null);
-  const events = useEvents();
+  const {events,pending} = useEventAccount();
   const [preferences, setPreferences] = useState(defaults);
   useFocusEffect(useCallback(() => {
     let active = true;
@@ -276,14 +277,14 @@ export default function MapScreen() {
         }} />}
 
       <View style={[styles.bottom, { paddingBottom: Math.max(insets.bottom, 12) }]} pointerEvents="box-none">
-        {needsGroups(filters) && status !== 'ready'
-          ? <Notice>{status === 'loading' ? 'Checking groups…' : 'Group data unavailable. Open Filters to reset.'}</Notice>
-          : <EventCarousel
+        {pending || (needsGroups(filters) && status === 'loading') ? <Skeleton rows={1}/> : needsGroups(filters) && status === 'error'
+          ? <Notice>Group data unavailable. Open Filters to reset.</Notice>
+          : <Reveal><EventCarousel
           events={cards}
           selectedId={selectedId}
           onSelect={select}
           onOpen={(event) => router.push(`/event/${event.id}`)}
-        />}
+        /></Reveal>}
         <BottomNav active="explore" />
       </View>
     </View>
