@@ -6,7 +6,7 @@ import { notifyNewMessage, PushSender } from '../push.js';
 import { Store } from '../store.js';
 import { IMAGE_BODY_LIMIT, isValidJpegDataUri, MESSAGE_MAX } from '../validation.js';
 
-const body = z.object({ text: z.string().optional(), imageData: z.string().optional() }).strict();
+const body = z.object({ replyTo: z.string().regex(/^[\w-]{1,128}$/).optional(), poll: z.boolean().optional(), text: z.string().optional(), imageData: z.string().optional() }).strict();
 
 export function messagesRouter(store: Store, config: Config, push: PushSender): Router {
   const r = Router();
@@ -22,6 +22,9 @@ export function messagesRouter(store: Store, config: Config, push: PushSender): 
     if (!parsed.success) return void res.status(400).json({ error: 'Invalid message.' });
     const text = (parsed.data.text ?? '').trim();
     const imageData = parsed.data.imageData;
+    if (parsed.data.poll && (!text || imageData || text.length > 240)) {
+      return void res.status(400).json({ error: 'Polls need a question up to 240 characters without a photo.' });
+    }
     if (text.length > MESSAGE_MAX) {
       return void res.status(400).json({ error: `Messages can be at most ${MESSAGE_MAX} characters.` });
     }
@@ -56,6 +59,8 @@ export function messagesRouter(store: Store, config: Config, push: PushSender): 
       senderName: profile.username,
       text,
       sentAt: config.now(),
+      ...(parsed.data.replyTo ? { replyTo: parsed.data.replyTo } : {}),
+      ...(parsed.data.poll ? { votes: [0, 0, 0] } : {}),
       ...(imageData ? { imageData } : {}),
     });
     res.status(201).json({ id });

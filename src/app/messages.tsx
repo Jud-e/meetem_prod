@@ -1,3 +1,4 @@
+import { useReadMarkers } from '@/hooks/useReadMarkers';
 import { useEventAccount } from '@/hooks/useEvents';
 import { Skeleton } from '@/components/Motion';
 import { Ionicons } from '@expo/vector-icons';
@@ -99,7 +100,7 @@ function GroupRow({
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${group.eventName}, ${preview}, ${memberLabel}${hasUnread ? `, ${unreadCount} unread messages` : ''}`}
+      accessibilityLabel={`${group.eventName}, ${preview}, ${memberLabel}${hasUnread ? ' · unread' : ''}`}
       onPress={onOpen}
       style={({ pressed }) => [
         styles.row,
@@ -136,7 +137,7 @@ function GroupRow({
           </Text>
           {hasUnread && (
             <View style={[styles.unreadBadge, { backgroundColor: colors.primary }]}>
-              <Text style={[styles.unreadBadgeText, { color: colors.onPrimary }]}>{unreadCount > 99 ? '99+' : unreadCount}</Text>
+              <Text style={[styles.unreadBadgeText, { color: colors.onPrimary }]}>•</Text>
             </View>
           )}
         </View>
@@ -191,13 +192,16 @@ export default function MessagesScreen() {
     };
   }, [groupIdsKey]);
 
-  const unreadTrackingAvailable = groups.some(
-    (group) => typeof group.unreadCount === 'number',
-  );
+  const markers = useReadMarkers(uid, groupIdsKey);
+  const unreadTrackingAvailable = Object.keys(markers).length > 0;
 
   const visibleGroups = useMemo(() => {
     const term = query.trim().toLowerCase();
-    return groups
+    return groups.map(group => {
+      const last = lastMessages[group.id];
+      const unread = last && last.senderId !== uid && !blocks.ids.has(last.senderId) && last.sentAt > (markers[group.id] ?? 0);
+      return { ...group, unreadCount: unread ? 1 : 0 };
+    })
       .filter((group) => filter === 'all' || (group.unreadCount ?? 0) > 0)
       .filter((group) => {
         if (!term) return true;
@@ -210,7 +214,7 @@ export default function MessagesScreen() {
       .sort((a, b) =>
         (lastMessages[b.id]?.sentAt ?? 0) - (lastMessages[a.id]?.sentAt ?? 0),
       );
-  }, [groups, filter, query, lastMessages, blocks.ids, uid]);
+  }, [groups, filter, query, lastMessages, blocks.ids, uid, markers]);
 
   function toggleSearch() {
     if (searchOpen) setQuery('');

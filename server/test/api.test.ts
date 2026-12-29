@@ -967,3 +967,34 @@ describe('group arrivals', () => {
     await read().expect(409);
   });
 });
+
+describe('group chat tools', () => {
+  it('limits votes to members and replaces or retracts a selection atomically', async () => {
+    const s = setup();
+    const send = (body: object) => request(s.app).post('/v1/groups/g1/messages').set(s.as('alice')).send(body);
+    const { body: { id } } = await send({ text: 'Meet at the gate?', poll: true }).expect(201);
+    const choose = (who: string, index: number, kind = 'votes') =>
+      request(s.app).post('/v1/groups/g1/action').set(s.as(who)).send({ messageId: id, kind, index });
+    await choose('eve', 1).expect(403);
+    await choose('bob', 3).expect(409);
+    await choose('bob', 1).expect(200);
+    await choose('bob', 0).expect(200);
+    await choose('alice', 0).expect(200);
+    await choose('alice', 0).expect(200);
+    await choose('bob', 2, 'reactions').expect(200);
+    expect(s.store.messages[0]!.message).toMatchObject({ votes: [1, 0, 0], reactions: [0, 0, 1, 0] });
+    await send({ text: 'Great!', replyTo: id }).expect(201);
+    expect(s.store.messages[1]!.message.replyTo).toBe(id);
+    await s.store.removeMessage('g1', id);
+    await choose('bob', 0).expect(409);
+  });
+  it('mutes group pushes for one account without leaving', async () => {
+    const s = setup();
+    await s.store.addPushToken('bob', 'token-bob');
+    await request(s.app).post('/v1/groups/g1/mute').set(s.as('bob')).send({ muted: true }).expect(200);
+    await request(s.app).post('/v1/groups/g1/messages').set(s.as('alice')).send({ text: 'Hello' }).expect(201);
+    await new Promise(resolve => setImmediate(resolve));
+    expect(s.sent).toEqual([]);
+    await request(s.app).get('/v1/groups/g1/mute').set(s.as('bob')).expect({ muted: true });
+  });
+});

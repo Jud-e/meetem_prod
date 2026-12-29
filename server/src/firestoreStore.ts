@@ -1,3 +1,4 @@
+import { updateCounts, Kind } from './chatActions.js';
 import type { Arrival } from './store.js';
 import { FieldValue, Firestore } from 'firebase-admin/firestore';
 import { EventPatch, ReportRow, UserSummary, EventInfo, HostStats, NewEvent, NewGroup, PushTarget, ClaimResult, FileReportInput, FileReportResult, GroupRecord, NewMessage, ProfileRecord, Store } from './store.js';
@@ -52,12 +53,41 @@ export class FirestoreStore implements Store {
     };
   }
 
+  async choose(group: string, message: string, uid: string, kind: Kind, index: number) {
+    const doc = this.db.doc('groups/' + group + '/messages/' + message);
+    const choice = this.db.doc('users/' + uid + '/chatChoices/' + group + '/' + kind + '/' + message);
+    return this.db.runTransaction(async tx => {
+      const [m, current, membership] = await tx.getAll(doc, choice, this.db.doc('groups/' + group));
+      if (!m?.exists || !membership?.get('memberIds')?.includes(uid)) return null;
+      const next = updateCounts(m.data() as NewMessage, kind, index, current?.get('index'));
+      if (!next) return null;
+      tx.update(doc, { [kind]: next.counts });
+      if (next.selected === null) tx.delete(choice);
+      else tx.set(choice, { index });
+      return { selected: next.selected };
+    });
+  }
+
+  async setMuted(uid: string, group: string, muted: boolean) {
+    const doc = this.db.doc('users/' + uid + '/mutedGroups/' + group);
+    if (muted) await doc.set({ muted });
+    else await doc.delete();
+  }
+
+  async mutedUsers(uids: string[], group: string) {
+    if (!uids.length) return [];
+    const docs = await this.db.getAll(...uids.map(uid => this.db.doc('users/' + uid + '/mutedGroups/' + group)));
+    return docs.filter(d => d.exists).map(d => d.ref.parent.parent!.id);
+  }
+
   async addMessage(groupId: string, m: NewMessage): Promise<string> {
     const ref = await this.db.collection(`groups/${groupId}/messages`).add({
       senderId: m.senderId,
       senderName: m.senderName,
       text: m.text,
       sentAt: m.sentAt,
+      ...(m.replyTo ? { replyTo: m.replyTo } : {}),
+      ...(m.votes ? { votes: m.votes } : {}),
       ...(m.imageData ? { imageData: m.imageData } : {}),
     });
     return ref.id;
@@ -178,7 +208,7 @@ export class FirestoreStore implements Store {
             senderId: 'deleted',
             senderName: 'Deleted user',
             text: '[deleted]',
-            imageData: FieldValue.delete(),
+            imageData: FieldValue.delete(), votes: FieldValue.delete(), reactions: FieldValue.delete(), replyTo: FieldValue.delete(),
           });
         }
         await batch.commit();
@@ -404,7 +434,7 @@ export class FirestoreStore implements Store {
   async removeMessage(groupId: string, messageId: string): Promise<boolean> {
     const ref = this.db.doc(`groups/${groupId}/messages/${messageId}`);
     if (!(await ref.get()).exists) return false;
-    await ref.update({ text: '[removed by a moderator]', imageData: FieldValue.delete(), removedByModerator: true });
+    await ref.update({ text: '[removed by a moderator]', imageData: FieldValue.delete(), votes: FieldValue.delete(), reactions: FieldValue.delete(), replyTo: FieldValue.delete(), removedByModerator: true });
     return true;
   }
 }

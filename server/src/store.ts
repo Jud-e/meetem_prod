@@ -4,7 +4,7 @@
 export type GroupRecord = { id: string; memberIds: string[]; excludedUserIds: string[]; eventId?: string; eventName?: string; maxMembers?: number };
 export type ProfileRecord = { username?: string; verified?: boolean; strikes?: number; banned?: boolean };
 
-export type NewMessage = { senderId: string; senderName: string; text: string; sentAt: number; imageData?: string };
+export type NewMessage = { replyTo?: string; votes?: number[]; reactions?: number[]; senderId: string; senderName: string; text: string; sentAt: number; imageData?: string };
 
 export type ClaimResult =
   | { status: 'ok'; name: string }
@@ -104,6 +104,9 @@ export type Arrival = {
 };
 
 export interface Store {
+  choose(group:string, message:string, uid:string, kind:'votes'|'reactions', index:number):Promise<{selected:number|null}|null>;
+  setMuted(uid:string, group:string, muted:boolean):Promise<void>;
+  mutedUsers(uids:string[],group:string):Promise<string[]>;
   putArrival(uid: string, row: Arrival): Promise<void>;
   arrivals(uids: string[], groupId: string, start: number): Promise<Map<string, Arrival>>;
   blockedBy(uid: string): Promise<string[]>;

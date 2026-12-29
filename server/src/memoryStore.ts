@@ -1,3 +1,4 @@
+import { updateCounts, Kind } from './chatActions.js';
 import type { Arrival } from './store.js';
 import { EventPatch, ReportRow, UserSummary, EventInfo, HostStats, NewEvent, NewGroup, PushTarget, ClaimResult, FileReportInput, FileReportResult, GroupRecord, NewMessage, ProfileRecord, Store } from './store.js';
 
@@ -41,6 +42,26 @@ export class MemoryStore implements Store {
   async getGroup(groupId: string) {
     return this.groups.get(groupId) ?? null;
   }
+  choices = new Map<string, number>();
+  muted = new Set<string>();
+  async choose(group: string, message: string, uid: string, kind: Kind, index: number) {
+    const m = this.messages.find(x => x.groupId === group && x.id === message)?.message;
+    const key = [uid, group, message, kind].join('/');
+    const next = m && updateCounts(m, kind, index, this.choices.get(key));
+    if (!m || !next) return null;
+    m[kind] = next.counts;
+    if (next.selected === null) this.choices.delete(key);
+    else this.choices.set(key, index);
+    return { selected: next.selected };
+  }
+  async setMuted(uid: string, group: string, muted: boolean) {
+    if (muted) this.muted.add(uid + '/' + group);
+    else this.muted.delete(uid + '/' + group);
+  }
+  async mutedUsers(uids: string[], group: string) {
+    return uids.filter(uid => this.muted.has(uid + '/' + group));
+  }
+
   async addMessage(groupId: string, message: NewMessage) {
     const id = `m${++this.seq}`;
     this.messages.push({ groupId, id, message });
