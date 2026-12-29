@@ -44,6 +44,8 @@ export type NewEvent = {
 export type HostStats = { eventsCreated: number; pastEvents: number };
 export type PushTarget = { uid: string; token: string };
 export type EventInfo = {
+  category?: string;
+  schedule?: NewEvent['schedule'];
   id: string;
   name: string;
   isUgc: boolean;
@@ -96,7 +98,15 @@ export type UserSummary = {
 };
 export type NewGroup = { eventId: string; eventName: string; creatorId: string; maxMembers: number; now: number };
 
+export type Arrival = {
+  status: 'way' | 'late' | 'arrived' | 'out';
+  groupId: string; eventId: string; start: number; category: string; updatedAt: number;
+};
+
 export interface Store {
+  putArrival(uid: string, row: Arrival): Promise<void>;
+  arrivals(uids: string[], groupId: string, start: number): Promise<Map<string, Arrival>>;
+  blockedBy(uid: string): Promise<string[]>;
   getProfile(uid: string): Promise<ProfileRecord | null>;
   getGroup(groupId: string): Promise<GroupRecord | null>;
   addMessage(groupId: string, message: NewMessage): Promise<string>;

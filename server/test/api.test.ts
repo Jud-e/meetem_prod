@@ -942,3 +942,28 @@ describe('request log', () => {
     expect(all).not.toContain('tok-alice');
   });
 });
+describe('group arrivals', () => {
+  function arrivalSetup() {
+    const s = setup();
+    s.store.groups.get('g1')!.eventId = 'e';
+    s.store.events.push({ id: 'e', time: new Date(clock + 3600000).toISOString() });
+    return s;
+  }
+  it('uses one current status per member, respects blocks and returns totals only', async () => {
+    const s = arrivalSetup();
+    const url = '/v1/groups/g1/arrival';
+    const start = clock + 3600000;
+    for (const status of ['way', 'arrived']) {
+      await request(s.app).post(url).set(s.as('alice')).send({ start, status }).expect(200);
+    }
+    const read = () => request(s.app).get(url).query({ start }).set(s.as('bob'));
+    expect((await read()).body).toEqual({ counts: { way: 0, arrived: 1, late: 0, out: 0 }, mine: null });
+    s.store.blocks.set('alice', ['bob']);
+    expect((await read()).body.counts.arrived).toBe(0);
+    await request(s.app).post(url).set(s.as('eve')).send({ start, status: 'way' }).expect(403);
+    await request(s.app).post(url).set(s.as('alice')).send({ start, status: 'way', lat: 42 }).expect(400);
+    await request(s.app).post(url).set(s.as('alice')).send({ start: clock, status: 'way' }).expect(409);
+    clock += 7200001;
+    await read().expect(409);
+  });
+});

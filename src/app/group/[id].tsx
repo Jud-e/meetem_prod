@@ -1,3 +1,4 @@
+import { ArrivalCard } from '@/components/ArrivalCard';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -496,6 +497,7 @@ export default function GroupChatScreen() {
         </Pressable>
       </View>
 
+      {group?.memberIds.includes(uid) && <ArrivalCard groupId={id} eventId={group.eventId} />}
       <KeyboardAvoidingView
         style={styles.chatArea}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}

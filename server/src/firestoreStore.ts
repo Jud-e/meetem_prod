@@ -1,3 +1,4 @@
+import type { Arrival } from './store.js';
 import { FieldValue, Firestore } from 'firebase-admin/firestore';
 import { EventPatch, ReportRow, UserSummary, EventInfo, HostStats, NewEvent, NewGroup, PushTarget, ClaimResult, FileReportInput, FileReportResult, GroupRecord, NewMessage, ProfileRecord, Store } from './store.js';
 
@@ -8,6 +9,23 @@ import { EventPatch, ReportRow, UserSummary, EventInfo, HostStats, NewEvent, New
  */
 export class FirestoreStore implements Store {
   constructor(private db: Firestore) {}
+
+  async blockedBy(uid: string) {
+    return (await this.db.collection('users/' + uid + '/blocks').select().get()).docs.map(d => d.id);
+  }
+  private arrivalRef(uid: string, groupId: string, start: number) {
+    return this.db.collection('users/' + uid + '/arrivals').doc(groupId + '_' + start);
+  }
+  async putArrival(uid: string, row: Arrival) {
+    await this.arrivalRef(uid, row.groupId, row.start).set(row);
+  }
+  async arrivals(uids: string[], groupId: string, start: number) {
+    const result = new Map<string, Arrival>();
+    if (!uids.length) return result;
+    const docs = await this.db.getAll(...uids.map(uid => this.arrivalRef(uid, groupId, start)));
+    docs.forEach((d, i) => { if (d.exists) result.set(uids[i]!, d.data() as Arrival); });
+    return result;
+  }
 
   async getProfile(uid: string): Promise<ProfileRecord | null> {
     const snap = await this.db.doc(`users/${uid}`).get();
@@ -208,6 +226,8 @@ export class FirestoreStore implements Store {
       isUgc: ev.get('isUgc') === true,
       interestCount: (stats.get('interestCount') as number | undefined) ?? 0,
       createdBy: ev.get('createdBy') as string | undefined,
+      category: ev.get('category'),
+      schedule: ev.get('schedule'),
       time: ev.get('time') as string | undefined,
       venue: ev.get('venue') as string | undefined,
       lat: ev.get('lat') as number | undefined,

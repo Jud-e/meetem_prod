@@ -1,3 +1,4 @@
+import type { Arrival } from './store.js';
 import { EventPatch, ReportRow, UserSummary, EventInfo, HostStats, NewEvent, NewGroup, PushTarget, ClaimResult, FileReportInput, FileReportResult, GroupRecord, NewMessage, ProfileRecord, Store } from './store.js';
 
 type UsernameDoc = { ownerId: string; heldUntil?: number; previousOwnerId?: string };
@@ -17,6 +18,22 @@ export class MemoryStore implements Store {
   stats = new Map<string, number>();
   blocks = new Map<string, string[]>();
   private seq = 0;
+
+  checkins = new Map<string, Map<string, Arrival>>();
+  async blockedBy(uid: string) { return this.blocks.get(uid) ?? []; }
+  async putArrival(uid: string, row: Arrival) {
+    const rows = this.checkins.get(uid) ?? new Map<string, Arrival>();
+    rows.set(row.groupId + '_' + row.start, row);
+    this.checkins.set(uid, rows);
+  }
+  async arrivals(uids: string[], groupId: string, start: number) {
+    const result = new Map<string, Arrival>();
+    for (const uid of uids) {
+      const row = this.checkins.get(uid)?.get(groupId + '_' + start);
+      if (row) result.set(uid, row);
+    }
+    return result;
+  }
 
   async getProfile(uid: string) {
     return this.profiles.get(uid) ?? null;
@@ -82,6 +99,7 @@ export class MemoryStore implements Store {
     const name = this.profiles.get(uid)?.username;
     if (name) this.usernames.set(name, { ownerId: uid, heldUntil: now + holdMs, previousOwnerId: uid });
     this.profiles.delete(uid);
+    this.checkins.delete(uid);
     this.blocks.delete(uid);
     this.pushTokens.delete(uid);
     for (const g of this.groups.values()) g.memberIds = g.memberIds.filter((m) => m !== uid);
@@ -123,7 +141,7 @@ export class MemoryStore implements Store {
       interestCount: this.stats.get(e.id) ?? 0,
       ...(e.createdBy ? { createdBy: e.createdBy } : {}),
       ...(e.time ? { time: e.time } : {}),
-      ...(e.data ? { venue: e.data.venue, lat: e.data.lat, lng: e.data.lng } : {}),
+      ...(e.data ? { venue: e.data.venue, category: e.data.category, schedule: e.data.schedule, lat: e.data.lat, lng: e.data.lng } : {}),
       cancelled: e.cancelled === true,
       hidden: e.hidden === true,
     };
